@@ -8,7 +8,7 @@ import { Meters } from '@/components/ui/charts'
 import { TONE_TEXT, type Tone } from '@/components/ui/glass'
 import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
-import type { Patient, Vitals } from '@/lib/data'
+import type { Patient, Reading, Vitals } from '@/lib/data'
 import { bpmStatus, feedState, type FeedState } from '@/lib/vitals'
 
 /** Re-renders on a timer so "live / no signal" stays truthful without new data. */
@@ -22,6 +22,18 @@ export function useNow(ms = 6000) {
 export function readFeed(p: Patient, now: number): { state: FeedState; vitals: Vitals | null } {
   const state = feedState(p, p.vitals, now)
   return { state, vitals: state === 'live' ? p.vitals : null }
+}
+
+/** Appends the current live BPM so trend charts match the live gauge across all panels. */
+export function liveTrendPoints(readings: Reading[], vitals: Vitals | null) {
+  const pts = readings.map((r) => ({ at: r.recorded_at, value: r.bpm }))
+  if (vitals?.bpm == null || !vitals.updated_at) return pts
+  const lastAt = pts.length ? Date.parse(pts[pts.length - 1].at) : 0
+  const liveAt = Date.parse(vitals.updated_at)
+  if (Number.isFinite(liveAt) && liveAt > lastAt) {
+    pts.push({ at: vitals.updated_at, value: vitals.bpm })
+  }
+  return pts
 }
 
 export const FEED: Record<FeedState, { label: string; tone: Tone }> = {

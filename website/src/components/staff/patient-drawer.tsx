@@ -14,7 +14,7 @@ import { Gauge, Trend } from '@/components/ui/charts'
 import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Head, Segment, Switch } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
-import { Diagnostics, FEED, VitalGrid, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { Diagnostics, FEED, VitalGrid, bpmTone, liveTrendPoints, readFeed, useNow } from '@/components/vitals'
 import {
   actions, useAlerts, useAssignments, useMedications, useNotes, usePeople, useReadings, useTold, type Mode, type Patient,
 } from '@/lib/data'
@@ -110,7 +110,7 @@ function Live({ patient, now }: { patient: Patient; now: number }) {
           { id: '2160', label: '90d' },
         ]} />
       </Head>
-      {readings ? <Trend points={readings.map((r) => ({ at: r.recorded_at, value: r.bpm }))} unit="bpm" label="Heart rate history" /> : <Loading />}
+      {readings ? <Trend points={liveTrendPoints(readings, vitals)} unit="bpm" label="Heart rate history" /> : <Loading />}
     </div>
     <div className="well space-y-3 p-4">
       <Head title="Variability & clinical analysis" sub={analysis ? `Computed from ${analysis.sampleCount} readings` : 'Analyzing longitudinal readings'}>

@@ -198,12 +198,12 @@ export function useReadings(patientId: string | undefined, hours: number) {
 }
 
 export function useCohortReadings(patientIds: string[], hours: number) {
-  const signature = patientIds.length ? `${patientIds.length}:${patientIds[0]}:${patientIds[patientIds.length - 1]}` : ''
+  const signature = patientIds.length ? [...patientIds].sort().join(',') : ''
   const key = signature ? `cohort:${signature}:${hours}` : null
   return useLive(key, async (db) => {
     const rows = must<Reading[] | null>(await db.rpc('cohort_variability_readings', { p_hours: hours }))
     return rows ?? []
-  }, ['doctor_assignments'])
+  }, ['doctor_assignments', 'ecg_readings'])
 }
 
 /** Photos never change once sent, so each is downloaded once and kept. */

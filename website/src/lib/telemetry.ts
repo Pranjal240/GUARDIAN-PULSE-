@@ -2,6 +2,7 @@
 // Never import from a client component.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Mode } from "./data";
+import { ECG_FRESH_MS, ECG_MONITOR } from "./ecg-live";
 import type { Role } from "./roles";
 import { adminDb, dbReady } from "./session";
 import { ACTIVE_SESSION_MS, isSessionActive } from "./vitals";
@@ -50,6 +51,7 @@ interface TelemetryRuntime {
   timer: ReturnType<typeof setInterval> | null;
   states: Map<string, PatientSimState>;
   provisioned: Set<string>;
+  historyChecked: Set<string>;
   lastTickAt: number;
   nextActivityEventAt: number;
   nextPruneAt: number;
@@ -65,6 +67,7 @@ function runtime(): TelemetryRuntime {
     timer: null,
     states: new Map(),
     provisioned: new Set(),
+    historyChecked: new Set(),
     lastTickAt: 0,
     nextActivityEventAt: Date.now() + 25_000,
     nextPruneAt: Date.now() + 300_000,
@@ -173,7 +176,8 @@ export async function provisionUserTelemetry(
       .from("ecg_readings")
       .select("id", { count: "exact", head: true })
       .eq("patient_id", userId)
-      .eq("source", "device"),
+      .eq("source", "device")
+      .is("motion->>monitor", null),
   ]);
   if (!profile) return;
 
@@ -483,7 +487,7 @@ async function emitWardActivity(
         ? "parkinson"
         : (sim?.vitals.stress ?? 0) >= 42
           ? "panic"
-          : "support_request";
+          : "cardiac";
     const at = new Date(now).toISOString();
     await db.from("alerts").insert({
       patient_id: pick.id,
@@ -512,8 +516,12 @@ export async function tickTelemetry(db: SupabaseClient) {
   try {
     await cleanLegacyLabels(db);
 
-    const [{ data: profiles }, { data: vitalsRows }, { data: deviceReadings }] =
-      await Promise.all([
+    const [
+      { data: profiles },
+      { data: vitalsRows },
+      { data: deviceReadings },
+      { data: monitorReadings },
+    ] = await Promise.all([
         db
           .from("profiles")
           .select(
@@ -521,8 +529,25 @@ export async function tickTelemetry(db: SupabaseClient) {
           )
           .eq("monitor_enabled", true),
         db.from("vitals").select("*"),
-        db.from("ecg_readings").select("patient_id").eq("source", "device"),
+        db
+          .from("ecg_readings")
+          .select("patient_id")
+          .eq("source", "device")
+          .is("motion->>monitor", null),
+        db
+          .from("ecg_readings")
+          .select("patient_id, bpm")
+          .eq("motion->>monitor", ECG_MONITOR)
+          .gte("recorded_at", new Date(now - ECG_FRESH_MS).toISOString())
+          .order("recorded_at"),
       ]);
+    // latest measured heart rate per patient with a connected ECG monitor
+    // shortcut: one query per tick; add an index on motion->>'monitor' if this table grows large
+    const measured = new Map(
+      ((monitorReadings ?? []) as { patient_id: string; bpm: number }[]).map(
+        (r) => [r.patient_id, r.bpm],
+      ),
+    );
 
     const monitored = (profiles ?? []) as ProfileRow[];
     if (!monitored.length) return { updated: 0 };
@@ -541,12 +566,20 @@ export async function tickTelemetry(db: SupabaseClient) {
     const readingsBatch: Record<string, unknown>[] = [];
     const expiredIds: string[] = [];
     const activeMonitored: ProfileRow[] = [];
+    const activeIds = new Set(monitored.map((m) => m.id));
+    for (const staleId of rt.historyChecked) {
+      if (!activeIds.has(staleId)) {
+        rt.historyChecked.delete(staleId);
+        rt.states.delete(staleId);
+      }
+    }
 
     for (const p of monitored) {
       if (deviceLocked.has(p.id)) continue;
       if (!isSessionActive(p, now)) {
         expiredIds.push(p.id);
         rt.states.delete(p.id);
+        rt.historyChecked.delete(p.id);
         continue;
       }
       activeMonitored.push(p);
@@ -579,17 +612,44 @@ export async function tickTelemetry(db: SupabaseClient) {
           personaFor(p.id, mode),
           now,
         );
+        const existingStale =
+          !existing || now - Date.parse(existing.updated_at) > 20_000;
         sim = {
           activity,
           phaseEndsAt: now + durationMs,
-          // Stagger patients across 0.4s..8.5s on boot so they never tick together
-          nextDueAt: now + Math.round(400 + Math.random() * 8100),
+          // Refresh promptly if vitals are stale (e.g., right after boot or monitor toggle), otherwise stagger
+          nextDueAt:
+            now +
+            (existingStale
+              ? Math.round(400 + Math.random() * 2400)
+              : Math.round(800 + Math.random() * 7500)),
           nextHistoryAt: now + Math.round(6000 + Math.random() * 24_000),
           nextPresenceAt: now + Math.round(10_000 + Math.random() * 45_000),
           metricDueAt: initialMetricSchedule(now),
           vitals: seed,
         };
         rt.states.set(p.id, sim);
+
+        // Restore full multi-week history if an admin previously cleared readings via OFF -> ON toggle
+        if (!rt.historyChecked.has(p.id)) {
+          rt.historyChecked.add(p.id);
+          const { count } = await db
+            .from("ecg_readings")
+            .select("id", { count: "exact", head: true })
+            .eq("patient_id", p.id);
+          if ((count ?? 0) < 12) {
+            const history = generateHistory(p.id, mode, now, seed.bpm).map(
+              (row) => ({
+                patient_id: p.id,
+                ...row,
+                source: "generated" as const,
+              }),
+            );
+            for (let i = 0; i < history.length; i += 100) {
+              readingsBatch.push(...history.slice(i, i + 100));
+            }
+          }
+        }
       }
 
       if (now < sim.nextDueAt) continue;
@@ -615,6 +675,9 @@ export async function tickTelemetry(db: SupabaseClient) {
         sim.metricDueAt,
         now,
       );
+      // a connected ECG monitor decides the heart rate; every other vital stays generated
+      const real = measured.get(p.id);
+      if (real !== undefined) nextVitals.bpm = real;
       sim.vitals = nextVitals;
       sim.nextDueAt = now + pickNextIntervalMs(sim.activity);
 
@@ -635,7 +698,8 @@ export async function tickTelemetry(db: SupabaseClient) {
           updated_at: stamp,
         });
 
-        if (now >= sim.nextHistoryAt) {
+        // the monitor writes its own history
+        if (real === undefined && now >= sim.nextHistoryAt) {
           sim.nextHistoryAt = now + Math.round(22_000 + Math.random() * 16_000);
           readingsBatch.push({
             patient_id: p.id,

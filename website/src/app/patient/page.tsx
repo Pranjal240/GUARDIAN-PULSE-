@@ -15,13 +15,14 @@ import GuardianAI, { AssistantButton } from '@/components/ai/launcher'
 import ProfilePhoto from '@/components/profile-photo'
 import SetupScreen from '@/components/setup-help'
 import { EcgTrace } from '@/components/ecg-trace'
+import { LiveSweepECG } from '@/components/live-sweep-ecg'
 import { Gauge, Trend } from '@/components/ui/charts'
 import { EcgLoader, Loading } from '@/components/ui/ecg-loader'
 import { Badge, Card, Empty, Head, Problem, Segment } from '@/components/ui/glass'
 import GlassDock from '@/components/ui/glass-dock'
 import LiquidButton from '@/components/ui/liquid-button'
 import PerspectiveGrid from '@/components/ui/perspective-grid'
-import { Diagnostics, FEED, VitalGrid, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { Diagnostics, FEED, VitalGrid, bpmTone, liveTrendPoints, readFeed, useNow } from '@/components/vitals'
 import { ALERT } from '@/components/alert-meta'
 import { cn } from '@/lib/cn'
 import { actions, supabase, useAlerts, useMe, useMedications, useReadings, type Patient } from '@/lib/data'
@@ -51,9 +52,12 @@ function Panel({ me }: { me: Patient }) {
   const { data: alerts } = useAlerts(me.id)
   const [camera, setCamera] = useState(false)
   const [sending, setSending] = useState(false)
-  const bpm = vitals?.bpm ?? null
+  // a connected ECG monitor decides the heart rate shown here; undefined means none is connected
+  const [measured, setMeasured] = useState<number | null | undefined>(undefined)
+  const monitor = measured !== undefined
+  const bpm = monitor ? measured : vitals?.bpm ?? null
   const tone = bpmTone(bpm, me)
-  const status = bpm ? { normal: 'Normal', warning: 'Elevated', critical: 'Critical' }[bpmStatus(bpm, me)] : FEED[state].label
+  const status = bpm ? { normal: 'Normal', warning: 'Elevated', critical: 'Critical' }[bpmStatus(bpm, me)] : monitor ? 'Reading signal' : FEED[state].label
 
   // presence, so the care team can see who has the panel open
   useEffect(() => {
@@ -102,7 +106,7 @@ function Panel({ me }: { me: Patient }) {
       <main id="top" className="mx-auto max-w-7xl space-y-4 px-3 pt-5">
         <EmergencyCenter me={me} camera={camera} setCamera={setCamera} />
         <AnimatePresence>
-          {(state === 'off' || state === 'nosignal') && (
+          {!monitor && (state === 'off' || state === 'nosignal') && (
             <motion.div role="status" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
               <div className="glass flex flex-wrap items-center gap-3 !border-red/40 p-4">
                 <span className="grid size-11 place-items-center rounded-2xl bg-red/15 text-red"><PowerOff className="size-5" /></span>
@@ -137,15 +141,15 @@ function Panel({ me }: { me: Patient }) {
 
         <div id="ecg" className="grid scroll-mt-24 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card>
-            <Head title="Heart rhythm" sub="Moving strip drawn from your current heart rate">
-              <Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
+            <Head title="Heart rhythm" sub={monitor ? 'Measured by your ECG monitor' : 'Moving strip drawn from your current heart rate'}>
+              <Badge tone={monitor ? 'green' : FEED[state].tone} live={monitor || state === 'live'}>{monitor ? 'ECG monitor' : FEED[state].label}</Badge>
             </Head>
-            <EcgTrace dark state={state} bpm={bpm} className="!h-40" />
+            <LiveSweepECG sync onReading={setMeasured} fallback={<EcgTrace dark state={state} bpm={bpm} className="!h-40" />} />
             <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Heart rate history</h3>
               <Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1 hour' }, { id: '24', label: '24 hours' }, { id: '168', label: '7 days' }]} />
             </div>
-            {readings ? <Trend points={readings.map((r) => ({ at: r.recorded_at, value: r.bpm }))} unit="bpm" label="Heart rate history" /> : <Loading />}
+            {readings ? <Trend points={liveTrendPoints(readings, vitals)} unit="bpm" label="Heart rate history" /> : <Loading />}
           </Card>
           <Card delay={0.05}><Head title="Health analysis" sub="Current scores" /><Diagnostics vitals={vitals} /></Card>
         </div>
