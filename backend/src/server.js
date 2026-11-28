@@ -7,8 +7,10 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { getCorsHeaders, isOriginAllowed, getAllowedOrigins } from './cors.js';
 import { verifyClerkJWT, extractBearerToken, isValidDeviceId } from './auth.js';
-import { initDatabase, verifyDeviceSecret } from './db.js';
+import { initDatabase, verifyDeviceSecret, getDeviceByOwner } from './db.js';
 import { handleClaimDevice, handleGetMyDevice, handleUnpairDevice } from './routes/device.js';
+import { StreamingRelay } from './streaming/relay.js';
+import { issueTicket, consumeTicket } from './streaming/ticket.js';
 
 const PORT = process.env.PORT || 8080;
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS;
@@ -25,18 +27,19 @@ export function sendJson(res, statusCode, data, reqOrigin) {
   res.end(JSON.stringify(data));
 }
 
-// ─── HTTP Server ───────────────────────────────────────────────────────────────
+// ─── HTTP Server & WebSocket Factory ──────────────────────────────────────────
 export function createServer(options = {}) {
   const db = options.db || initDatabase(options.dbPath);
-  const activeSockets = new Map(); // deviceId -> Set<ws>
+  const relay = options.relay || new StreamingRelay();
 
   function closeSocketsForDevice(deviceId) {
-    const sockets = activeSockets.get(deviceId);
-    if (sockets) {
-      for (const ws of sockets) {
-        ws.close(1008, 'Device unpaired');
+    relay.removeDevice(deviceId);
+    const viewers = relay.viewers.get(deviceId);
+    if (viewers) {
+      for (const ws of viewers) {
+        try { ws.close(1008, 'Device unpaired'); } catch {}
       }
-      activeSockets.delete(deviceId);
+      relay.viewers.delete(deviceId);
     }
   }
 
@@ -91,6 +94,28 @@ export function createServer(options = {}) {
         return await handleUnpairDevice(req, res, sendJson, origin, db, closeSocketsForDevice);
       }
 
+      // ── POST /api/ecg/ticket ── (Issues 30s single-use viewer ticket bound to user's device)
+      if (pathname === '/api/ecg/ticket' && req.method === 'POST') {
+        const token = extractBearerToken(req.headers.authorization);
+        if (!token) {
+          return sendJson(res, 401, { success: false, error: 'Unauthorized: missing token' }, origin);
+        }
+
+        const auth = await verifyClerkJWT(token);
+        const device = getDeviceByOwner(auth.userId, db);
+        if (!device) {
+          return sendJson(res, 400, { success: false, error: 'No device paired to account' }, origin);
+        }
+
+        const ticketResult = issueTicket(auth.userId, device.deviceId, 30000);
+        return sendJson(res, 200, {
+          success: true,
+          ticket: ticketResult.ticket,
+          deviceId: ticketResult.deviceId,
+          expiresAt: ticketResult.expiresAt
+        }, origin);
+      }
+
       // ── Route not found ──
       return sendJson(res, 404, { success: false, error: 'Not found' }, origin);
     } catch (err) {
@@ -117,7 +142,7 @@ export function createServer(options = {}) {
       return;
     }
 
-    // ── ESP32 Hardware Device WebSocket ──
+    // ── ESP32 Hardware Device WebSocket (GET /ws/device) ──
     if (pathname === '/ws/device') {
       const deviceId = req.headers['x-device-id'];
       const secret = extractBearerToken(req.headers.authorization);
@@ -139,18 +164,16 @@ export function createServer(options = {}) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         ws.isDevice = true;
         ws.deviceId = deviceId;
+        relay.addDevice(deviceId, ws);
 
-        if (!activeSockets.has(deviceId)) {
-          activeSockets.set(deviceId, new Set());
-        }
-        activeSockets.get(deviceId).add(ws);
+        ws.on('message', (data, isBinary) => {
+          if (isBinary || Buffer.isBuffer(data)) {
+            relay.handleDeviceFrame(deviceId, data);
+          }
+        });
 
         ws.on('close', () => {
-          const set = activeSockets.get(deviceId);
-          if (set) {
-            set.delete(ws);
-            if (set.size === 0) activeSockets.delete(deviceId);
-          }
+          relay.removeDevice(deviceId);
         });
 
         wss.emit('connection', ws, req);
@@ -158,28 +181,35 @@ export function createServer(options = {}) {
       return;
     }
 
-    // ── Browser Live Dashboard WebSocket ──
+    // ── Browser Live Dashboard WebSocket (GET /ws/live?ticket=...) ──
     if (pathname === '/ws/live') {
       const ticket = url.searchParams.get('ticket');
-      const token = extractBearerToken(req.headers.authorization) || ticket;
-
-      if (!token) {
+      if (!ticket) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
       }
 
-      try {
-        const auth = await verifyClerkJWT(token);
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          ws.isViewer = true;
-          ws.userId = auth.userId;
-          wss.emit('connection', ws, req);
-        });
-      } catch (err) {
+      const ticketData = consumeTicket(ticket);
+      if (!ticketData) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
+        return;
       }
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.isViewer = true;
+        ws.userId = ticketData.userId;
+        ws.deviceId = ticketData.deviceId;
+
+        relay.addViewer(ticketData.deviceId, ws);
+
+        ws.on('close', () => {
+          relay.removeViewer(ticketData.deviceId, ws);
+        });
+
+        wss.emit('connection', ws, req);
+      });
       return;
     }
 
@@ -188,15 +218,7 @@ export function createServer(options = {}) {
     socket.destroy();
   });
 
-  wss.on('connection', (ws) => {
-    if (ws.isDevice) {
-      ws.send(JSON.stringify({ type: 'ACK_CONNECTED', deviceId: ws.deviceId }));
-    } else if (ws.isViewer) {
-      ws.send(JSON.stringify({ type: 'ACK_CONNECTED', userId: ws.userId }));
-    }
-  });
-
-  return { server, wss, db, activeSockets };
+  return { server, wss, db, relay };
 }
 
 // Start standalone if executed directly
