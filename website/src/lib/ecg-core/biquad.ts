@@ -51,6 +51,11 @@ export const COEFFS_500HZ: Record<string, BiquadCoeffs> = {
     b: [1.0, -1.61854514, 1.0],
     a: [1.0, -1.61100358, 0.96592171]
   },
+  // 60 Hz notch filter (removes USB charger switching and 60 Hz grid harmonics)
+  Notch60Hz: {
+    b: [0.93593111, -1.36452883, 0.93593111],
+    a: [1.0, -1.36452883, 0.87186221]
+  },
   // 30 Hz low-pass filter (suppresses high-frequency EMG muscle artifacts)
   LP: {
     b: [0.02785977, 0.05571953, 0.02785977],
@@ -87,6 +92,7 @@ export class ECGFilterCascade {
   private hp: BiquadSection;
   private notch1: BiquadSection;
   private notch2: BiquadSection;
+  private notch60: BiquadSection;
   private lp: BiquadSection;
   private mains50Hz: Mains50HzFilter;
 
@@ -94,6 +100,7 @@ export class ECGFilterCascade {
     this.hp = new BiquadSection(COEFFS_500HZ.HP);
     this.notch1 = new BiquadSection(COEFFS_500HZ.Notch1);
     this.notch2 = new BiquadSection(COEFFS_500HZ.Notch2);
+    this.notch60 = new BiquadSection(COEFFS_500HZ.Notch60Hz);
     this.lp = new BiquadSection(COEFFS_500HZ.LP);
     this.mains50Hz = new Mains50HzFilter();
   }
@@ -102,14 +109,16 @@ export class ECGFilterCascade {
     const s1 = this.hp.step(sample);
     const s2 = this.notch1.step(s1);
     const s3 = this.notch2.step(s2);
-    const s4 = this.lp.step(s3);
-    return enableMainsNotch ? this.mains50Hz.process(s4) : s4;
+    const s4 = this.notch60.step(s3);
+    const s5 = this.lp.step(s4);
+    return enableMainsNotch ? this.mains50Hz.process(s5) : s5;
   }
 
   public reset(): void {
     this.hp.reset();
     this.notch1.reset();
     this.notch2.reset();
+    this.notch60.reset();
     this.lp.reset();
     this.mains50Hz.reset();
   }

@@ -66,6 +66,7 @@ export class PanTompkinsDetector {
 
   // Queue of located R-peaks scheduled to be output when sample reaches that index
   private pendingRPeaks: number[] = [];
+  private latestRPeakIndex: number | null = null;
 
   constructor() {
     this.reset();
@@ -245,9 +246,10 @@ export class PanTompkinsDetector {
       this.lastWatchdogFire = currentIndex;
     }
 
-    // Check if current sample matches any located R-peak
-    let isRPeakNow = false;
-    let currentRPeakIndex: number | null = null;
+    // R-peak immediate reporting when QRS is confirmed
+    let isRPeakNow = detectedQRS;
+    let currentRPeakIndex: number | null = detectedQRS ? this.latestRPeakIndex : null;
+
     const rIdx = this.pendingRPeaks.indexOf(currentIndex);
     if (rIdx !== -1) {
       isRPeakNow = true;
@@ -305,6 +307,7 @@ export class PanTompkinsDetector {
 
     // Locate true R-peak in window [t - 88, t + 12]
     const rPeak = this.findRPeak(t);
+    this.latestRPeakIndex = rPeak >= 0 ? rPeak : t;
     if (rPeak >= 0) {
       this.pendingRPeaks.push(rPeak);
     }
@@ -319,7 +322,8 @@ export class PanTompkinsDetector {
 
     for (let idx = start; idx <= end; idx++) {
       const hIdx = idx % this.HISTORY_SIZE;
-      const val = this.filteredHistory[hIdx];
+      const rawVal = this.filteredHistory[hIdx];
+      const val = Math.abs(rawVal);
       const slp = this.slopeHistory[hIdx];
 
       if (val > bestVal || (val === bestVal && slp > bestSlope)) {

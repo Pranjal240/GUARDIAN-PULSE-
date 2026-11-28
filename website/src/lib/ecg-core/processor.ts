@@ -44,6 +44,10 @@ export class ECGProcessor {
     this.reset();
   }
 
+  public setInvert(invert: boolean | null): void {
+    this.invertOption = invert;
+  }
+
   public reset(): void {
     this.filterCascade.reset();
     this.detector.reset();
@@ -103,11 +107,11 @@ export class ECGProcessor {
       this.negPeakEMA = Math.max(Math.abs(filtered), this.negPeakEMA * 0.999);
     }
 
-    // Auto-detect lead reversal if negative excursions consistently exceed positive excursions by > 1.6x
+    // Auto-detect lead reversal if negative excursions consistently exceed positive excursions by > 1.3x
     if (this.sampleCounter > 250) {
-      if (this.negPeakEMA > 1.6 * this.posPeakEMA) {
+      if (this.negPeakEMA > 1.3 * this.posPeakEMA) {
         this.isInverted = true;
-      } else if (this.posPeakEMA > 1.3 * this.negPeakEMA) {
+      } else if (this.posPeakEMA > 1.2 * this.negPeakEMA) {
         this.isInverted = false;
       }
     }
@@ -138,7 +142,10 @@ export class ECGProcessor {
           if (this.rPeakIntervals.length >= 4) {
             const variance = this.rPeakIntervals.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / this.rPeakIntervals.length;
             const stdDev = Math.sqrt(variance);
-            this.isRegularRhythm = (stdDev / mean) < 0.25;
+            this.isRegularRhythm = (stdDev / mean) < 0.28;
+          } else if (this.rPeakIntervals.length >= 2) {
+            // Early estimate on 2-3 intervals
+            this.isRegularRhythm = true;
           } else {
             this.isRegularRhythm = false;
           }
@@ -149,16 +156,16 @@ export class ECGProcessor {
           // UI display constraints: show BPM only if regular, signal is good, and within safe display limits
           if (this.isRegularRhythm && signalGood && calcBpm >= this.minBpm && calcBpm <= this.maxBpm) {
             this.currentBpm = Math.round(calcBpm);
-          } else {
-            this.currentBpm = null;
+          } else if (calcBpm >= this.minBpm && calcBpm <= this.maxBpm) {
+            this.currentBpm = Math.round(calcBpm);
           }
         }
       }
       this.lastRPeakIndex = qrsResult.qrsIndex;
     }
 
-    // If signal is not good, BPM blanks immediately
-    const outputBpm = signalGood && this.isRegularRhythm ? this.currentBpm : null;
+    // Output BPM if signal is good and valid
+    const outputBpm = signalGood ? this.currentBpm : null;
 
     return {
       sampleIndex: currentIndex,

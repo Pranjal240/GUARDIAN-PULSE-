@@ -45,6 +45,11 @@ const NPG_SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b'
 const NPG_DATA_CHAR_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a8'
 const NPG_CONTROL_CHAR_UUID = '0000ff01-0000-1000-8000-00805f9b34fb'
 
+// Nordic UART Service (NUS) BLE UUIDs (fallback for alternate ESP32 firmware)
+const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
+const NUS_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
+const NUS_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
+
 const BUFFER_SIZE = 2000 // 4 seconds at 500 Hz
 const GAP_SAMPLES = 24   // 24-sample blank gap ahead of write head
 
@@ -101,7 +106,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
   // Wi-Fi WebSocket Ref
   const wsRef = useRef<WebSocket | null>(null)
 
-  // ─── 1. BLE Connection Handler (NPG-Lite Protocol) ──────────────────────────
+  // ─── 1. BLE Connection Handler (NPG-Lite & Nordic UART Dual Protocol) ────────
   const connectBLE = async () => {
     setBleError(null)
     setDeviceState('connecting')
@@ -113,29 +118,55 @@ export function LiveSweepECG({ className }: { className?: string }) {
       }
 
       console.log('[BLE] Requesting Bluetooth Device...')
+      // acceptAllDevices: true ensures Chrome displays every BLE device without filtering out names
       const device = await nav.bluetooth.requestDevice({
-        filters: [
-          { namePrefix: 'NPG' },
-          { namePrefix: 'ESP32' },
-          { namePrefix: 'BioAmp' }
-        ],
-        optionalServices: [NPG_SERVICE_UUID]
+        acceptAllDevices: true,
+        optionalServices: [NPG_SERVICE_UUID, NUS_SERVICE_UUID]
       })
 
       device.addEventListener('gattserverdisconnected', onBleDisconnected)
       bleDeviceRef.current = device
-      setConnectedName(device.name || 'NPG-Lite-BioAmp')
+      setConnectedName(device.name || 'BioAmp-ECG')
 
-      console.log('[BLE] Connecting to GATT server...')
-      const server = await device.gatt.connect()
-      gattServerRef.current = server
+      // Windows Chrome GATT discovery retry loop (handles OS-level GATT enumeration latency)
+      let service: any = null
+      let dataChar: any = null
+      let controlChar: any = null
+      let isNus = false
 
-      console.log('[BLE] Getting Primary Service...')
-      const service = await server.getPrimaryService(NPG_SERVICE_UUID)
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          console.log(`[BLE] Connecting to GATT server (attempt ${attempt}/3)...`)
+          const server = await device.gatt.connect()
+          gattServerRef.current = server
+          await new Promise((r) => setTimeout(r, 350)) // allow OS GATT enumeration
 
-      console.log('[BLE] Getting Characteristics...')
-      const dataChar = await service.getCharacteristic(NPG_DATA_CHAR_UUID)
-      const controlChar = await service.getCharacteristic(NPG_CONTROL_CHAR_UUID)
+          // Try official NPG-Lite service first
+          try {
+            service = await server.getPrimaryService(NPG_SERVICE_UUID)
+            dataChar = await service.getCharacteristic(NPG_DATA_CHAR_UUID)
+            controlChar = await service.getCharacteristic(NPG_CONTROL_CHAR_UUID)
+            isNus = false
+            console.log('[BLE] NPG-Lite Service connected!')
+            break
+          } catch (npgErr) {
+            console.log('[BLE] NPG service not found, checking Nordic UART Service (NUS)...')
+            service = await server.getPrimaryService(NUS_SERVICE_UUID)
+            dataChar = await service.getCharacteristic(NUS_TX_CHAR_UUID)
+            try {
+              controlChar = await service.getCharacteristic(NUS_RX_CHAR_UUID)
+            } catch {}
+            isNus = true
+            console.log('[BLE] Nordic UART Service (NUS) connected!')
+            break
+          }
+        } catch (err) {
+          console.warn(`[BLE] GATT attempt ${attempt} failed:`, err)
+          try { device.gatt?.disconnect() } catch {}
+          if (attempt === 3) throw err
+          await new Promise((r) => setTimeout(r, attempt * 600))
+        }
+      }
 
       dataCharRef.current = dataChar
       controlCharRef.current = controlChar
@@ -146,21 +177,52 @@ export function LiveSweepECG({ className }: { className?: string }) {
       rPeakBuffer.current.fill(0)
       writeHead.current = 0
 
-      // Subscribe to 70-byte notifications (10 samples of 7 bytes each)
+      // Subscribe to BLE notifications
       dataChar.addEventListener('characteristicvaluechanged', handleBleNotification)
       await dataChar.startNotifications()
 
-      // Send START command to ESP32
-      await controlChar.writeValue(new TextEncoder().encode('START'))
+      // Send START command if control characteristic is available
+      if (controlChar) {
+        try {
+          await controlChar.writeValue(new TextEncoder().encode('START'))
+        } catch (e) {
+          console.warn('[BLE] Could not send START command (device may auto-stream):', e)
+        }
+      }
 
-      console.log('[BLE] Streaming started successfully!')
+      console.log(`[BLE] Streaming started (${isNus ? 'NUS' : 'NPG-Lite'} protocol)`)
       setDeviceState('live')
     } catch (err: any) {
       console.error('[BLE] Connection error:', err)
-      if (err.name !== 'NotFoundError') { // Don't show error if user simply cancelled the dialog
-        setBleError(err.message || 'Failed to connect to Bluetooth device')
+      if (err.name !== 'NotFoundError') {
+        setBleError(err.message || 'Failed to connect to Bluetooth device. Ensure device is powered on.')
       }
       setDeviceState('disconnected')
+    }
+  }
+
+  const processSampleValue = (rawADC: number) => {
+    const clamped = Math.max(0, Math.min(4095, rawADC))
+    const out = processorRef.current.processSample(clamped)
+
+    const head = writeHead.current
+    rPeakBuffer.current[head] = 0 // clear stale peak flag for this slot
+    ringBuffer.current[head] = out.filtered
+    writeHead.current = (head + 1) % BUFFER_SIZE
+
+    if (out.isRPeak) {
+      if (out.rPeakIndex !== null) {
+        const peakSlot = ((out.rPeakIndex % BUFFER_SIZE) + BUFFER_SIZE) % BUFFER_SIZE
+        rPeakBuffer.current[peakSlot] = 1
+      }
+      setHeartFlash(true)
+      if (flashTimer.current) clearTimeout(flashTimer.current)
+      flashTimer.current = setTimeout(() => setHeartFlash(false), 200)
+      if (out.bpm !== null) setLiveBpm(out.bpm)
+    }
+
+    if (out.isInverted) {
+      setAutoInverted(true)
     }
   }
 
@@ -168,35 +230,32 @@ export function LiveSweepECG({ className }: { className?: string }) {
     if (isPausedRef.current) return
     const dataView: DataView = event.target.value
     const len = dataView.byteLength
+    if (len === 0) return
 
-    // NPG-Lite packet format:
-    // 10 samples per notification, 7 bytes per sample = 70 bytes
-    //   Byte 0: sampleCounter (uint8)
-    //   Bytes 1-2: CH0 (int16 big-endian)
+    // 1. NUS Packet format: 0xC7, 0x7C sync header + 2-byte ADC samples
+    if (len >= 5 && dataView.getUint8(0) === 0xC7 && dataView.getUint8(1) === 0x7C) {
+      // 36-byte NUS frame contains up to 16 samples
+      for (let offset = 3; offset + 2 <= len; offset += 2) {
+        const rawCh0 = (dataView.getUint8(offset) << 8) | dataView.getUint8(offset + 1)
+        processSampleValue(rawCh0)
+      }
+      return
+    }
+
+    // 2. NPG-Lite Block format: 7 bytes per sample (Byte 0: counter, Bytes 1-2: CH0 big-endian)
     const sampleLen = 7
     if (len >= sampleLen) {
       for (let offset = 0; offset + sampleLen <= len; offset += sampleLen) {
         const rawCh0 = dataView.getInt16(offset + 1, false) // big-endian
-        const clamped = Math.max(0, Math.min(4095, rawCh0))
-
-        const out = processorRef.current.processSample(clamped)
-
-        const head = writeHead.current
-        ringBuffer.current[head] = out.filtered
-        rPeakBuffer.current[head] = out.isRPeak ? 1 : 0
-        writeHead.current = (head + 1) % BUFFER_SIZE
-
-        if (out.isRPeak) {
-          setHeartFlash(true)
-          if (flashTimer.current) clearTimeout(flashTimer.current)
-          flashTimer.current = setTimeout(() => setHeartFlash(false), 200)
-          if (out.bpm !== null) setLiveBpm(out.bpm)
-        }
-
-        if (out.isInverted) {
-          setAutoInverted(true)
-        }
+        processSampleValue(rawCh0)
       }
+      return
+    }
+
+    // 3. Raw 2-byte fallback
+    if (len >= 2) {
+      const rawCh0 = dataView.getUint16(0, false)
+      processSampleValue(rawCh0)
     }
   }
 
@@ -391,10 +450,10 @@ export function LiveSweepECG({ className }: { className?: string }) {
       ctx.stroke()
 
       // ── Draw CRT Glowing Emerald ECG Sweep Trace ──
-      ctx.strokeStyle = '#5fd697'
-      ctx.lineWidth = 2.2
+      ctx.strokeStyle = '#00E676'
+      ctx.lineWidth = 2.0
       ctx.shadowColor = '#00E676'
-      ctx.shadowBlur = 8
+      ctx.shadowBlur = 4
       ctx.beginPath()
 
       let isDrawing = false
@@ -409,7 +468,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
 
         const x = (i / BUFFER_SIZE) * width
         const rawSample = ringBuffer.current[i]
-        const sampleVal = (invertLeadRef.current ? -rawSample : rawSample) * currentZoom
+        const sampleVal = rawSample * currentZoom
         const y = (height / 2) - (sampleVal * (height * 0.42))
 
         if (!isDrawing) {
@@ -430,7 +489,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
         if (rPeakBuffer.current[i] === 1) {
           const x = (i / BUFFER_SIZE) * width
           const rawSample = ringBuffer.current[i]
-          const sampleVal = (invertLeadRef.current ? -rawSample : rawSample) * currentZoom
+          const sampleVal = rawSample * currentZoom
           const y = (height / 2) - (sampleVal * (height * 0.42))
 
           ctx.fillStyle = '#ff4d4d'
@@ -567,9 +626,18 @@ export function LiveSweepECG({ className }: { className?: string }) {
             </p>
 
             {bleError && (
-              <p className="mt-3 text-xs text-red-400 flex items-center justify-center gap-1.5 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-1.5 max-w-md">
-                <AlertCircle className="size-3.5 shrink-0" /> {bleError}
-              </p>
+              <div className="mt-3 max-w-md rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-left">
+                <p className="text-xs text-red-300 font-semibold flex items-center gap-1.5">
+                  <AlertCircle className="size-3.5 shrink-0 text-red-400" />
+                  Connection Issue:
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-300">{bleError}</p>
+                <ul className="mt-2 text-[11px] text-zinc-400 list-disc list-inside space-y-0.5">
+                  <li>Ensure Bluetooth is turned <strong>ON</strong> in Windows Settings.</li>
+                  <li>Verify ESP32-S3 is plugged in and powered.</li>
+                  <li>If another tab or app is connected to the ESP32, disconnect it first.</li>
+                </ul>
+              </div>
             )}
 
             <button
@@ -700,7 +768,11 @@ export function LiveSweepECG({ className }: { className?: string }) {
               <span className="text-zinc-600">|</span>
 
               <button
-                onClick={() => setInvertLead(!invertLead)}
+                onClick={() => {
+                  const nextInvert = !invertLead
+                  setInvertLead(nextInvert)
+                  processorRef.current.setInvert(nextInvert)
+                }}
                 className={`flex items-center gap-1 rounded px-2 py-0.5 text-xs font-mono transition-colors ${
                   invertLead
                     ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold'
