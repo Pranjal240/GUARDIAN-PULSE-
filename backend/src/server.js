@@ -7,6 +7,8 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { getCorsHeaders, isOriginAllowed, getAllowedOrigins } from './cors.js';
 import { verifyClerkJWT, extractBearerToken, isValidDeviceId } from './auth.js';
+import { initDatabase, verifyDeviceSecret } from './db.js';
+import { handleClaimDevice, handleGetMyDevice, handleUnpairDevice } from './routes/device.js';
 
 const PORT = process.env.PORT || 8080;
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS;
@@ -14,7 +16,7 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS;
 /**
  * Helper to respond with JSON + CORS
  */
-function sendJson(res, statusCode, data, reqOrigin) {
+export function sendJson(res, statusCode, data, reqOrigin) {
   const cors = getCorsHeaders(reqOrigin, ALLOWED_ORIGINS);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json',
@@ -24,7 +26,20 @@ function sendJson(res, statusCode, data, reqOrigin) {
 }
 
 // ─── HTTP Server ───────────────────────────────────────────────────────────────
-export function createServer() {
+export function createServer(options = {}) {
+  const db = options.db || initDatabase(options.dbPath);
+  const activeSockets = new Map(); // deviceId -> Set<ws>
+
+  function closeSocketsForDevice(deviceId) {
+    const sockets = activeSockets.get(deviceId);
+    if (sockets) {
+      for (const ws of sockets) {
+        ws.close(1008, 'Device unpaired');
+      }
+      activeSockets.delete(deviceId);
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
     const cors = getCorsHeaders(origin, ALLOWED_ORIGINS);
@@ -61,6 +76,19 @@ export function createServer() {
           userId: auth.userId,
           message: 'Authenticated successfully'
         }, origin);
+      }
+
+      // ── Device Pairing Endpoints ──
+      if (pathname === '/api/device/claim' && req.method === 'POST') {
+        return await handleClaimDevice(req, res, sendJson, origin, db);
+      }
+
+      if (pathname === '/api/device/me' && req.method === 'GET') {
+        return await handleGetMyDevice(req, res, sendJson, origin, db);
+      }
+
+      if (pathname === '/api/device/me' && req.method === 'DELETE') {
+        return await handleUnpairDevice(req, res, sendJson, origin, db, closeSocketsForDevice);
       }
 
       // ── Route not found ──
@@ -100,9 +128,31 @@ export function createServer() {
         return;
       }
 
+      // Validate device secret against database hash
+      const isValidSecret = verifyDeviceSecret(deviceId, secret, db);
+      if (!isValidSecret) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
       wss.handleUpgrade(req, socket, head, (ws) => {
         ws.isDevice = true;
         ws.deviceId = deviceId;
+
+        if (!activeSockets.has(deviceId)) {
+          activeSockets.set(deviceId, new Set());
+        }
+        activeSockets.get(deviceId).add(ws);
+
+        ws.on('close', () => {
+          const set = activeSockets.get(deviceId);
+          if (set) {
+            set.delete(ws);
+            if (set.size === 0) activeSockets.delete(deviceId);
+          }
+        });
+
         wss.emit('connection', ws, req);
       });
       return;
@@ -146,7 +196,7 @@ export function createServer() {
     }
   });
 
-  return { server, wss };
+  return { server, wss, db, activeSockets };
 }
 
 // Start standalone if executed directly
