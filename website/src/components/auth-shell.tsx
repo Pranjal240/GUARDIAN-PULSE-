@@ -25,7 +25,7 @@ const ROLES = [
 
 // the widget fills the card instead of keeping its own narrow width
 const CLERK = { elements: {
-  rootBox: { width: '100%' }, cardBox: { width: '100%', maxWidth: '100%' }, card: { padding: '8px 2px', gap: '16px' },
+  rootBox: { width: '100%' }, cardBox: { width: '100%', maxWidth: '100%', overflow: 'visible' }, card: { padding: '8px 2px', gap: '16px', overflow: 'visible' },
   header: { display: 'none' },
 } }
 

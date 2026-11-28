@@ -78,9 +78,11 @@ export async function requireArea(area: Area) {
   if (!userId) redirect('/sign-in')
   if (!dbReady) redirect('/start')
   const db = adminDb()
-  const me = must(await db.from('profiles').select('role').eq('id', userId).maybeSingle())
+  const me = must(await db.from('profiles').select('role, monitor_enabled').eq('id', userId).maybeSingle())
   if (!me) redirect('/start')
   if (!canOpen(me.role as Role, area)) redirect(homeFor(me.role as Role))
   ensureTelemetryLoop()
-  await ensureUserProvisionedCached(db, userId, me.role as Role)
+  // opening your own panel starts your monitor, unless the care team switched it off
+  if (area === 'patient' && !me.monitor_enabled) await provisionUserTelemetry(db, userId, me.role as Role, { forceEnable: true })
+  else await ensureUserProvisionedCached(db, userId, me.role as Role)
 }

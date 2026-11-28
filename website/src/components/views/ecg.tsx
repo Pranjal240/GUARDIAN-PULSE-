@@ -9,6 +9,7 @@ import { MonitorSwitch, SearchField, Seen, SortSelect } from '@/components/staff
 import { useStaff } from '@/components/staff/shell'
 import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Empty, Problem, Segment, TONE_TEXT } from '@/components/ui/glass'
+import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
@@ -33,8 +34,19 @@ export default function HeartMonitor() {
   // within "active first", the most urgent reading leads its group
   const shown = cards.filter((c) => passes(c, filter)).sort(byOrder<(typeof cards)[number]>(order, now, (c) => c.p, (c) => (c.status ? rank[c.status] : 3)))
 
+  // the large screen follows the first live monitor in the list below
+  const watch = shown.find((c) => c.state === 'live')
+
   return (<>
-    <LiveSweepECG className="glass p-4" />
+    <LiveSweepECG className="glass p-4" fallback={watch && (
+      <figure>
+        <figcaption className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0"><b className="block truncate">{watch.p.name}</b><span className="text-xs text-muted">Open the record for history and notes</span></span>
+          <LiquidButton size="sm" variant="ghost" onClick={() => openPatient(watch.p.id)}>Open record</LiquidButton>
+        </figcaption>
+        <EcgTrace key={watch.p.id} dark monitor state={watch.state} bpm={watch.vitals?.bpm} vitals={watch.vitals} measured={watch.vitals?.source === 'device' ? watch.p.id : undefined} className="!h-64" />
+      </figure>
+    )} />
     <div className="flex flex-wrap items-center gap-3">
       <div className="flex min-w-0 flex-[1_1_20rem] items-center gap-3">
         <SearchField placeholder="Search patients" onOpen={() => openSearch()} className="min-w-0 max-w-sm flex-1" />
@@ -56,7 +68,7 @@ export default function HeartMonitor() {
               <button type="button" className="min-w-0 flex-1 cursor-pointer text-left"><b className="block truncate">{p.name}</b><span className="block truncate text-xs text-muted">{p.email ?? 'No email'}</span></button>
               <MonitorSwitch patient={p} />
             </div>
-            <EcgTrace state={state} bpm={vitals?.bpm} measured={vitals?.source === 'device' ? p.id : undefined} className="mt-3" />
+            <EcgTrace state={state} bpm={vitals?.bpm} vitals={vitals} measured={vitals?.source === 'device' ? p.id : undefined} className="mt-3" />
             <div className="mt-3 flex items-end justify-between">
               <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><RollingNumber value={vitals?.bpm ?? null} fallback="Off" className="!text-current" /><small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
               <div className="text-right text-xs text-muted"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>

@@ -114,7 +114,7 @@ export default function Overview() {
           <p className="text-[19px] font-semibold">Live monitor</p>
           <p className="truncate text-xs text-beige">{watch?.state === 'live' ? watch.p.name : 'No monitor is live right now'}</p>
           <p className="mt-3 font-display text-[44px] leading-none font-bold"><RollingNumber value={watch?.vitals?.bpm ?? null} fallback="Off" className="!text-current" /><span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
-          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} measured={watch?.vitals?.source === 'device' ? watch.p.id : undefined} className="mt-3 !h-20" />
+          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} vitals={watch?.vitals} measured={watch?.vitals?.source === 'device' ? watch.p.id : undefined} className="mt-3 !h-20" />
           <LiquidButton variant="beige" size="sm" className="mt-3 w-full" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
         </section>
       </div>
