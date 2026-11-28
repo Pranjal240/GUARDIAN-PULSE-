@@ -1,0 +1,3 @@
+heart.bin / heart.json are derived from "VH_M_Heart.glb" (v1.2), HuBMAP Human Reference Atlas 3D reference objects,
+https://github.com/hubmapconsortium/ccf-releases — licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Changes: re-centred, scaled, re-encoded; great vessels and coronary arteries added procedurally.

@@ -41,6 +41,11 @@ firebase-service-account.json
 service-account-key.json
 *firebase-adminsdk*.json
 *-fbsvc-*.json
+# Contain live credentials
+docs/GUARDIAN_PULSE_PRD.docx
+docs/GUARDIAN_PULSE_FINAL_APP_PROMPT.md
+# Lists open security holes
+PROJECT_REPORT.md
 
 # ── IDE ─────────────────────────────────────────
 .idea/
@@ -56,3 +61,6 @@ out/
 .vercel/
 
 .vercel
+
+# test browser output
+.playwright-mcp/

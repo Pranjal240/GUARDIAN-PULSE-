@@ -1,69 +1,50 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { ClerkProvider } from '@clerk/nextjs'
-import { dark } from '@clerk/themes'
+import { Bricolage_Grotesque, Figtree, JetBrains_Mono } from 'next/font/google'
 import { Toaster } from 'react-hot-toast'
 import './globals.css'
 
+// self-hosted by Next: a CSS @import of Google Fonts never reached the built stylesheet
+const display = Bricolage_Grotesque({ subsets: ['latin'], axes: ['opsz'], variable: '--ff-display' })
+const body = Figtree({ subsets: ['latin'], variable: '--ff-body' })
+const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--ff-mono' })
+
 export const metadata: Metadata = {
-  title: 'Guardian Pulse — Admin Dashboard',
-  description: 'Real-time medical monitoring dashboard for healthcare professionals',
+  title: 'Guardian Pulse — Medical Monitoring Platform',
+  description: 'Real-time heart, vitals and emergency monitoring for patients and their care teams.',
 }
+export const viewport: Viewport = { themeColor: '#15110d' }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <ClerkProvider 
-      publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+    <ClerkProvider
+      signInUrl="/sign-in"
+      signUpUrl="/sign-up"
       appearance={{
-        baseTheme: dark,
         variables: {
-          colorPrimary: '#D4B896',
-          colorTextOnPrimaryBackground: '#141A14',
-          colorBackground: '#1C2B1E',
-          colorInputBackground: '#111811',
-          colorInputText: '#F0E6D3',
-          colorText: '#F0E6D3',
-          colorTextSecondary: '#A8B5A2',
-          colorNeutral: '#4A6741',
-          colorDanger: '#E05252',
-          colorSuccess: '#5CB85C',
-          borderRadius: '12px',
-          fontFamily: 'Inter, sans-serif',
+          colorPrimary: '#17613c',
+          colorTextOnPrimaryBackground: '#fbf5ea',
+          colorBackground: '#f5ecdc',
+          colorInputBackground: '#fbf5ea',
+          colorInputText: '#17120d',
+          colorText: '#17120d',
+          colorTextSecondary: '#6d6052',
+          colorNeutral: '#17120d',
+          colorDanger: '#bf2e28',
+          colorSuccess: '#17613c',
+          borderRadius: '14px',
+          fontFamily: 'var(--ff-body), sans-serif',
         },
-        elements: {
-          card: 'bg-[#1C2B1E] border border-[rgba(212,184,150,0.12)] shadow-xl',
-          socialButtonsBlockButton: '!bg-[#243028] hover:!bg-[#2E3D30] !border-[rgba(212,184,150,0.2)]',
-          socialButtonsBlockButtonText: '!text-[#D4B896] font-semibold',
-          formFieldLabel: '!text-[#D4B896]',
-          formFieldLabelRow: '!text-[#D4B896]',
-          footerActionText: '!text-[#D4B896]',
-          footerActionLink: '!text-[#D4B896] hover:text-[#C4A882]',
-          formFieldInput: '!bg-[#111811] !text-[#F0E6D3] !border-[rgba(212,184,150,0.2)]',
-          dividerText: '!text-[#9BA897]',
-          dividerLine: '!bg-[rgba(212,184,150,0.15)]',
-          formButtonPrimary: '!bg-gradient-to-r !from-[#D4B896] !to-[#C4A882] !text-[#141A14] font-semibold',
-          alertText: '!text-[#F2E8D9]',
-          formFieldErrorText: '!text-[#E05252]',
-          formFieldSuccessText: '!text-[#5CB85C]',
-        }
       }}
     >
-      <html lang="en" suppressHydrationWarning>
-        <head>
-          <link rel="icon" href="/logo/logo.png" />
-        </head>
-        <body className="bg-[#1C2B1E] text-[#F2E8D9] font-inter antialiased" suppressHydrationWarning>
+      <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`} suppressHydrationWarning>
+        <body suppressHydrationWarning>
           {children}
-          <Toaster
-            position="top-right"
-            toastOptions={{
-              style: {
-                background: '#2A3D2E',
-                color: '#F2E8D9',
-                border: '1px solid rgba(212,184,150,0.2)',
-                fontFamily: 'Inter, sans-serif',
-              },
-            }}
-          />
+          <Toaster position="top-center" toastOptions={{
+            style: { background: '#15110d', color: '#f5ecdc', borderRadius: 999, boxShadow: '0 18px 40px -16px rgba(20,12,5,0.6)' },
+            success: { iconTheme: { primary: '#5fd697', secondary: '#15110d' } },
+            error: { iconTheme: { primary: '#ff6a60', secondary: '#15110d' } },
+          }} />
         </body>
       </html>
     </ClerkProvider>

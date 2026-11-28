@@ -1,45 +1,41 @@
-# Guardian Pulse
+# Guardian Pulse — website
 
-Guardian Pulse is an advanced remote patient telemetry and diagnostic monitoring system designed to bridge the gap between patients and clinicians with real-time, high-fidelity data visualization. 
+Heart and vital-sign monitoring for patients and their care teams: a landing page with a 3D heart, and patient, doctor and admin panels with live data, alerts, chat and an emergency camera.
 
-Powered by Next.js and Firebase, it provides near-instantaneous streaming of vital signs and a robust ecosystem for managing medical alerts, admin approvals, and patient data in a secure, responsive dark-themed dashboard environment.
+**Stack:** Next.js (App Router), React, Tailwind CSS, Framer Motion, WebGL, Supabase (database and live updates), Clerk (sign-in).
 
-## 🚀 Key Features
+## Run it on your computer
 
-### 👩‍⚕️ Clinical Admin Dashboard
-- **Live ECG Telemetry:** High-frequency (24 FPS) PQRST waveform monitoring that precisely simulates clinical-grade cardiac activity driven by live BPM data streams.
-- **Historical Analysis:** Seamless toggle between real-time telemetry and aggregated historical line charts (1H, 24H, 7D, 30D views).
-- **Patient Management & Deduplication:** Unified patient registry with intelligent email-based deduplication algorithms to ensure data consistency across multiple platforms or test sessions.
-- **Audit Logs & Analytics:** Detailed system-wide logging and analytical views for overarching platform governance.
-
-### 🛡️ Secure Admin Approval Workflow
-- **Robust RBAC (Role-Based Access Control):** Role assignment is strictly managed. Users requesting administrative privileges land in a protective "Pending Admin" state.
-- **Vetting Panel:** Existing super-admins maintain strict control by approving or rejecting requested elevations directly from the dedicated Admin Requests dashboard.
-
-### 🩺 Patient Experience
-- **Real-Time Diagnostics:** Live reflections of vital data, heart rhythm assessments, tremor levels, and seizure risk, exactly as viewed by the clinical staff.
-- **Animated Data Feeds:** Continuous, glowing PQRST ECG tracings rendered natively in the browser using SVG filters and Recharts.
-- **Integrated Support:** Direct chat connectivity and emergency contact modules built straight into the patient interface, firing `needsSupport` flags immediately to the clinician's alerts.
-
-## 🛠 Tech Stack
-- **Frontend:** Next.js (App Router), React, Tailwind CSS, Framer Motion
-- **Data Visualization:** Recharts, Custom High-frequency SVG Hooking 
-- **Backend / Real-time Database:** Firebase Realtime Database
-- **Authentication:** Clerk Auth integratated with Firebase role ingestion
-
-## ⚙️ Running Locally
-
-1. Install dependencies:
 ```bash
+git clone -b redesign https://github.com/Pranjal240/GUARDIAN-PULSE-.git
+cd GUARDIAN-PULSE-/website
 npm install
-```
-
-2. Start the development server:
-```bash
+cp .env.example .env.local   # fill in the values
 npm run dev
 ```
 
-3. Open [http://localhost:3000](http://localhost:3000)
+Open <http://localhost:3000>. Your computer's clock must be set automatically, or sign-in is refused.
+
+## Your own database and sign-in (recommended for development)
+
+1. Create a free Supabase project, then apply the schema: `npx supabase login`, `npx supabase link --project-ref <ref>`, `npx supabase db push`.
+2. Create a Clerk application. Activate its Supabase integration at <https://dashboard.clerk.com/setup/supabase>.
+3. In Supabase open Authentication → Third-party auth, add Clerk and paste the Clerk domain.
+4. Put both projects' keys in `.env.local`.
+
+The first administrator is the address in `src/lib/roles.ts` (and in the migrations); change both to use your own.
+
+## Working on it
+
+- Tests: `npm test` (runs the real migrations in an in-memory Postgres and checks who can do what).
+- Never edit a migration that has been applied; add a new file in `supabase/migrations`.
+- Branches other than `main` are not deployed (see `vercel.json`). Branch from `redesign` and open a pull request.
+
+Medical kits write to `vitals` and `ecg_readings` with `source = 'device'` using the secret key, from a server only.
+Until a patient has device data, switching their monitor on makes the database job `gp-data-feed` fill sample readings (`source = 'generated'`). Remove that job once every account has a device.
+
+The 3D heart model is from HuBMAP (CC BY 4.0), see `public/models/ATTRIBUTION.txt`.
 
 ## 🔐 Licensing
 Project Intellectual Property is strictly protected under a "No-License" / "All Rights Reserved" copyright notice. Viewing the repository is permitted, but the usage, reproduction, or deployment of the associated IP is restricted.
+
