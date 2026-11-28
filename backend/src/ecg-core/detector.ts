@@ -245,13 +245,13 @@ export class PanTompkinsDetector {
       this.lastWatchdogFire = currentIndex;
     }
 
-    // Check if current sample matches any located R-peak
+    // A located R-peak lies behind the detection point: report it once, as soon as it is due
     let isRPeakNow = false;
     let currentRPeakIndex: number | null = null;
-    const rIdx = this.pendingRPeaks.indexOf(currentIndex);
+    const rIdx = this.pendingRPeaks.findIndex((i) => i <= currentIndex);
     if (rIdx !== -1) {
       isRPeakNow = true;
-      currentRPeakIndex = currentIndex;
+      currentRPeakIndex = this.pendingRPeaks[rIdx];
       this.pendingRPeaks.splice(rIdx, 1);
     }
 

@@ -72,6 +72,18 @@ describe('Synthetic ECG Beat Detection & BPM Accuracy', () => {
     });
   }
 
+  it('reports every located R peak once, shortly after it happens', () => {
+    const processor = new ECGProcessor({ sampleRate: 500 });
+    const lags = [];
+    for (let i = 0; i < 6000; i++) {
+      const out = processor.processSample(generateSyntheticEcgSample(i, 75, 500));
+      if (out.isRPeak) lags.push(i - out.rPeakIndex);
+    }
+    // 12 s at 75 BPM is 15 beats, less the 2 s the detector spends learning
+    assert.ok(lags.length >= 10 && lags.length <= 15, `got ${lags.length} R peaks`);
+    assert.ok(lags.every((lag) => lag >= 0 && lag <= 100), `lags ${lags}`);
+  });
+
   it('automatically detects inverted Lead I polarity and computes BPM accurately', () => {
     const processor = new ECGProcessor({ sampleRate: 500 });
     const targetBpm = 72;
