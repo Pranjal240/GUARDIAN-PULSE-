@@ -10,6 +10,7 @@ import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Card, Empty, Problem, Segment, TONE_TEXT } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { usePatients } from '@/lib/data'
 import { byOrder, isActiveNow, type Order } from '@/lib/order'
@@ -48,7 +49,7 @@ export default function Patients() {
         {shown.map((p, i) => {
           const { state, vitals } = readFeed(p, now)
           return (
-            <motion.li key={p.id} layout={shown.length <= 12} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.025 }}
+            <motion.li key={p.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.025 }}
               onClick={() => openPatient(p.id)}
               className={cn('cv-row pressable glass flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-3 p-3.5 sm:gap-x-5 transition-colors hover:!border-green/50', p.needs_support && '!border-l-4 !border-l-red')}>
               <div className="flex min-w-[220px] flex-1 items-center gap-3">
@@ -57,11 +58,11 @@ export default function Patients() {
                   <span className="block truncate text-xs text-muted"><Seen at={p.last_active} name={p.name} now={now} /> · {p.email ?? p.phone ?? 'No contact'}</span></span>
               </div>
               <dl className="hidden gap-5 text-center md:flex">
-                {([['SpO₂', vitals?.spo2, '%'], ['Stress', vitals?.stress, ''], ['Temp', vitals?.body_temp, '°F']] as const).map(([k, v, u]) => (
-                  <div key={k} className="w-14"><dt className="text-[10px] text-muted uppercase">{k}</dt><dd className="font-mono text-sm font-bold">{v ?? 'Off'}{v != null && u}</dd></div>
+                {([['SpO₂', vitals?.spo2, '%', 0], ['Stress', vitals?.stress, '', 0], ['Temp', vitals?.body_temp, '°F', 1]] as const).map(([k, v, u, dec]) => (
+                  <div key={k} className="w-14"><dt className="text-[10px] text-muted uppercase">{k}</dt><dd className="font-mono text-sm font-bold"><RollingNumber value={v ?? null} decimals={dec} fallback="Off" />{v != null && u}</dd></div>
                 ))}
               </dl>
-              <span className={cn('font-mono text-2xl font-bold sm:w-20 sm:text-right', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><span key={vitals?.bpm ?? 'off'} className="gp-tick">{vitals?.bpm ?? 'Off'}</span><small className="ml-1 text-[10px] font-medium text-muted">bpm</small></span>
+              <span className={cn('font-mono text-2xl font-bold sm:w-20 sm:text-right', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><RollingNumber value={vitals?.bpm ?? null} fallback="Off" className="!text-current" /><small className="ml-1 text-[10px] font-medium text-muted">bpm</small></span>
               <span className="sm:w-28"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge></span>
               <span className="ml-auto flex items-center gap-2">
                 <MonitorSwitch patient={p} />

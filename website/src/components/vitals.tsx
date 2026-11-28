@@ -6,12 +6,13 @@ import { Activity, AlertTriangle, Brain, Droplets, Footprints, Gauge as GaugeIco
 import { useEffect, useState } from 'react'
 import { Meters } from '@/components/ui/charts'
 import { TONE_TEXT, type Tone } from '@/components/ui/glass'
+import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import type { Patient, Vitals } from '@/lib/data'
 import { bpmStatus, feedState, type FeedState } from '@/lib/vitals'
 
 /** Re-renders on a timer so "live / no signal" stays truthful without new data. */
-export function useNow(ms = 2000) {
+export function useNow(ms = 6000) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t) }, [ms])
   return now
@@ -63,15 +64,26 @@ export function VitalGrid({ vitals, state, className }: { vitals: Vitals | null;
       {VITALS.map((d, i) => {
         const n = vitals ? d.read(vitals) : null
         const [tone, word] = n == null ? (['dim', FEED[state === 'live' ? 'nosignal' : state].label] as Judged) : d.judge(Number(n))
-        const text = n == null ? (state === 'calculating' ? '…' : 'No data') : d.show ? d.show(vitals!) : String(n)
+        const emptyLabel = state === 'calculating' ? '…' : 'No data'
+        const isBp = d.label === 'Blood pressure'
+        const decimals = d.label === 'Body temperature' ? 1 : 0
         const expanded = open === d.label
         return (
-          <motion.button key={d.label} type="button" layout aria-expanded={expanded} onClick={() => setOpen(expanded ? null : d.label)}
+          <motion.button key={d.label} type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : d.label)}
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} whileHover={{ y: -3 }}
             className="glass flex cursor-pointer flex-col p-4 text-left">
             <span className="flex items-center justify-between gap-2"><d.icon className={cn('size-5', TONE_TEXT[tone])} />
               <span className={cn('text-[10.5px] font-bold tracking-wider uppercase', TONE_TEXT[tone])}>{word}</span></span>
-            <span className={cn('mt-3 flex flex-wrap items-baseline font-mono font-bold', n == null ? 'text-lg text-muted' : 'text-2xl sm:text-3xl')}><span key={text} className="gp-tick">{text}</span><small className="ml-1 text-xs font-medium text-muted">{d.unit}</small></span>
+            <span className={cn('mt-3 flex flex-wrap items-baseline font-mono font-bold', n == null ? 'text-lg text-muted' : 'text-2xl sm:text-3xl')}>
+              {n == null ? (
+                <span>{emptyLabel}</span>
+              ) : isBp && vitals ? (
+                <span><RollingNumber value={vitals.bp_sys} />/<RollingNumber value={vitals.bp_dia} /></span>
+              ) : (
+                <RollingNumber value={Number(n)} decimals={decimals} fallback={emptyLabel} />
+              )}
+              <small className="ml-1 text-xs font-medium text-muted">{d.unit}</small>
+            </span>
             <span className="mt-1 text-xs text-muted">{d.label}</span>
             {expanded && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 border-t border-black/10 pt-2 text-xs leading-relaxed text-muted">{d.about}</motion.span>}
           </motion.button>

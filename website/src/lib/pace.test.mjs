@@ -48,4 +48,8 @@ test('a request that has been running for a while is not reused, so a newer chan
 test('unchanged results are recognised, including maps', () => {
   assert.equal(fingerprint([{ a: 1 }]), fingerprint([{ a: 1 }]))
   assert.notEqual(fingerprint(new Map([['p', 1]])), fingerprint(new Map([['p', 2]])))
+  // a photo is compared by its size and ending, not copied into the comparison each time
+  const photo = 'x'.repeat(500000)
+  assert.ok(fingerprint([photo]).length < 200)
+  assert.notEqual(fingerprint([photo]), fingerprint([photo + 'y']))
 })

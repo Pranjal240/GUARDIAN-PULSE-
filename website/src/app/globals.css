@@ -34,6 +34,30 @@
   --color-neutral-950: #0f0c08;
   --color-emerald-500: #17613c;
 
+  /* names the SmoothUI AI components use, in this palette ("bg-muted" is remapped inside .ai-scope) */
+  --color-background: #fbf5ea;
+  --color-foreground: #17120d;
+  --color-muted-foreground: #5f5345;
+  --color-border: rgba(23, 18, 13, 0.14);
+  --color-primary: #e9ddc4;
+  --color-primary-foreground: #17120d;
+  --color-secondary: #e9ddc4;
+  --color-secondary-foreground: #17120d;
+  --color-destructive: #bf2e28;
+  --color-destructive-fg: #fbf5ea;
+  --color-destructive-top: #d4473f;
+  --color-destructive-edge: #7f1713;
+  --color-destructive-hover: #9e2520;
+  --color-destructive-ink: #7f1713;
+  --color-ring: #17613c;
+  --color-brand: #17613c;
+  --color-brand-secondary: #0f4a2d;
+  --color-brand-ink: #17613c;
+  --color-on-brand: #fbf5ea;
+  --color-smooth-900: #372f26;
+  --color-btn-drop: rgb(0 0 0 / 0.3);
+  --color-btn-sheen: rgb(255 255 255 / 0.2);
+
   --font-sans: var(--ff-body), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--ff-display), var(--ff-body), sans-serif;
   --font-mono: var(--ff-mono), ui-monospace, monospace;
@@ -161,6 +185,8 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.02em; }
   /* a reading that changes slides in */
   .gp-tick { display: inline-block; animation: gp-tick 0.45s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes gp-tick { from { opacity: 0.25; translate: 0 5px; } }
+  /* the AI components read "muted" as a surface; elsewhere here it is a text colour */
+  .ai-scope { --color-muted: #ecdfc6; }
   /* long words inside a grid wrap or truncate instead of widening the page */
   .grid > * { min-width: 0; }
   /* strips that scroll sideways, without the bar */

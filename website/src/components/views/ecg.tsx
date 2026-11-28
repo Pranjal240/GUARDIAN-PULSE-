@@ -9,6 +9,7 @@ import { useStaff } from '@/components/staff/shell'
 import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Empty, Problem, Segment, TONE_TEXT } from '@/components/ui/glass'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { usePatients } from '@/lib/data'
 import { byOrder, isActiveNow, type Order } from '@/lib/order'
@@ -45,7 +46,7 @@ export default function HeartMonitor() {
     {!patients ? <Loading /> : shown.length === 0 ? <div className="glass"><Empty icon={Activity} title="Nothing to show" text="No patient matches this filter." /></div> : (
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {shown.map(({ p, state, vitals, status }, i) => (
-          <motion.article key={p.id} layout={shown.length <= 12} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.03 }}
+          <motion.article key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.03 }}
             whileHover={{ y: -4 }} onClick={() => openPatient(p.id)}
             className={cn('cv-tile pressable glass cursor-pointer p-4', status === 'critical' && '!border-red/60 shadow-[0_0_40px_-12px_rgba(224,82,82,0.6)]')}>
             <div className="flex items-center gap-3">
@@ -55,9 +56,9 @@ export default function HeartMonitor() {
             </div>
             <EcgTrace state={state} bpm={vitals?.bpm} className="mt-3" />
             <div className="mt-3 flex items-end justify-between">
-              <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><span key={vitals?.bpm ?? 'off'} className="gp-tick">{vitals?.bpm ?? 'Off'}</span><small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
+              <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><RollingNumber value={vitals?.bpm ?? null} fallback="Off" className="!text-current" /><small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
               <div className="text-right text-xs text-muted"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
-                <p className="mt-1">HRV {vitals?.hrv != null ? `${vitals.hrv} ms` : 'not available'} · <Seen at={p.last_active} name={p.name} now={now} /></p></div>
+                <p className="mt-1">HRV {vitals?.hrv != null ? <><RollingNumber value={vitals.hrv} /> ms</> : 'not available'} · <Seen at={p.last_active} name={p.name} now={now} /></p></div>
             </div>
           </motion.article>
         ))}

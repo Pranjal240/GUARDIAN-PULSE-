@@ -123,8 +123,8 @@ export function useLive<T>(key: string | null, load: (db: SupabaseClient) => Pro
         setState((s) => ({ key: cacheKey, data: s.key === cacheKey ? s.data : undefined, error: (e as Error).message }))
       }
     }
-    // a stream of readings redraws the screen about once a second, and not at all while hidden
-    const paced = atMostEvery(1000, run)
+    // a stream of readings redraws the screen calmly without bursts
+    const paced = atMostEvery(1500, run)
     const soon = () => { if (!document.hidden) paced.ask() }
     run()
     const channel = supabase().channel(`${cacheKey}:${Math.random().toString(36).slice(2)}`)
@@ -206,11 +206,22 @@ export function useCohortReadings(patientIds: string[], hours: number) {
   }, ['doctor_assignments'])
 }
 
+/** Photos never change once sent, so each is downloaded once and kept. */
+const photos = new Map<number, string>()
+
 export function useChat(patientId: string | undefined) {
   return useLive(patientId ? `chat:${patientId}` : null, async (db) => {
-    const rows = must<Message[]>(await db.from('chat_messages').select('*')
-      .eq('patient_id', patientId!).order('created_at', { ascending: false }).limit(200))
-    return rows.reverse()
+    const [text, pictured] = await Promise.all([
+      db.from('chat_messages').select('id, patient_id, sender, body, read, created_at')
+        .eq('patient_id', patientId!).order('created_at', { ascending: false }).limit(200),
+      db.from('chat_messages').select('id').eq('patient_id', patientId!).not('media_url', 'is', null).order('created_at', { ascending: false }).limit(40),
+    ])
+    const rows = must<Omit<Message, 'media_url'>[]>(text)
+    const missing = must<{ id: number }[]>(pictured).map((m) => m.id).filter((id) => !photos.has(id))
+    if (missing.length) {
+      for (const m of must<{ id: number; media_url: string }[]>(await db.from('chat_messages').select('id, media_url').in('id', missing))) photos.set(m.id, m.media_url)
+    }
+    return rows.reverse().map((m): Message => ({ ...m, media_url: photos.get(m.id) ?? null }))
   }, [own('chat_messages', patientId ?? '')])
 }
 

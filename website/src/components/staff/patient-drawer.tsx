@@ -4,6 +4,7 @@
 import { motion } from 'framer-motion'
 import { Phone, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Outlook } from '@/components/ai/triage'
 import { CameraViewer } from '@/components/camera'
 import { Contacts, Devices } from '@/components/care'
 import { LiveMap, ToldList } from '@/components/emergency'
@@ -92,6 +93,7 @@ function Live({ patient, now }: { patient: Patient; now: number }) {
   const riskTone = analysis?.riskLevel === 'Stable' ? 'green' : analysis?.riskLevel === 'Monitor' ? 'beige' : 'red'
 
   return (<>
+    <Outlook patient={patient} now={now} />
     <div className="grid gap-4 sm:grid-cols-[260px_minmax(0,1fr)]">
       <div className="well grid place-items-center p-3"><Gauge value={bpm} min={40} max={160} unit="bpm" caption="Heart rate" tone={bpmTone(bpm, patient)} /></div>
       <div className="flex flex-col justify-center gap-2"><EcgTrace state={state} bpm={bpm} className="h-36" />
@@ -169,7 +171,7 @@ function Alerts({ id }: { id: string }) {
 function ChatTab({ patient }: { patient: Patient }) {
   const { me } = useStaff()
   return (<>
-    <Chat patientId={patient.id} as="support" className="h-[56vh]" />
+    <Chat patientId={patient.id} patient={patient} as="support" className="h-[60dvh] min-h-[420px]" />
     {me.role === 'admin' && (
       <LiquidButton size="sm" variant="destructive" onClick={() => { if (window.confirm(`Permanently delete the whole chat history with ${patient.name}?`)) actions.clearChat(patient.id) }}>
         <Trash2 className="size-3.5" />Clear chat history

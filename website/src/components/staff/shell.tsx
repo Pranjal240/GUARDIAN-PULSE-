@@ -22,6 +22,7 @@ import LiquidButton from '@/components/ui/liquid-button'
 import PerspectiveGrid from '@/components/ui/perspective-grid'
 import SearchModal from '@/components/ui/search-modal'
 import MobileNav from '@/components/mobile-nav'
+import GuardianAI, { AssistantButton } from '@/components/ai/launcher'
 import { cn } from '@/lib/cn'
 import { actions, supabase, useAlerts, useMe, usePatients, useRequests, type Patient } from '@/lib/data'
 import { canOpen, homeFor } from '@/lib/roles'
@@ -232,6 +233,7 @@ function Frame({ area, me, children }: { area: Area; me: Patient; children: Reac
               </button>
               <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
                 <span className="hidden xl:block"><Badge tone="green" live>Live</Badge></span>
+                <AssistantButton className="!size-11 lg:hidden" />
                 <button type="button" aria-label={`${counts.alerts} active alerts`} onClick={() => router.push(`${base}/alerts`)} className="relative grid size-12 cursor-pointer place-items-center rounded-full bg-paper/60 transition-colors hover:bg-sand/70">
                   <Bell className="size-5" />{!!counts.alerts && <span className="absolute top-0 right-0 grid min-w-[18px] place-items-center rounded-full bg-red px-1 font-mono text-[10px] leading-[18px] font-bold text-white">{counts.alerts > 9 ? '9+' : counts.alerts}</span>}
                 </button>
@@ -262,6 +264,7 @@ function Frame({ area, me, children }: { area: Area; me: Patient; children: Reac
         <AnimatePresence>
           {drawer && <PatientDrawer key={drawer.id} id={drawer.id} tab={drawer.tab} onClose={() => setDrawer(null)} />}
         </AnimatePresence>
+        <GuardianAI area={area} me={me} />
       </div>
     </StaffContext.Provider>
   )

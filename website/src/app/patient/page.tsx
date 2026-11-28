@@ -11,6 +11,7 @@ import { EmergencyCenter, ReadyCheck, shareLocation } from '@/components/emergen
 import { Chat } from '@/components/chat'
 import PanelSwitch from '@/components/panel-switch'
 import MobileNav from '@/components/mobile-nav'
+import GuardianAI, { AssistantButton } from '@/components/ai/launcher'
 import ProfilePhoto from '@/components/profile-photo'
 import SetupScreen from '@/components/setup-help'
 import { EcgTrace } from '@/components/ecg-trace'
@@ -92,6 +93,7 @@ function Panel({ me }: { me: Patient }) {
           </div>
           <span className="hidden shrink-0 md:block"><Badge tone={FEED[state].tone} live={state === 'live' || state === 'calculating'}>{state === 'live' ? 'Monitoring' : state === 'off' ? 'Monitoring paused' : FEED[state].label}</Badge></span>
           <span className="hidden shrink-0 sm:block"><PanelSwitch role={me.role} current="patient" /></span>
+          <AssistantButton className="!size-11 lg:hidden" />
           <span className="flex size-10 shrink-0 items-center justify-center"><UserButton /></span>
         </div>
       </header>
@@ -182,6 +184,8 @@ function Panel({ me }: { me: Patient }) {
           <Card id="device" delay={0.1} className="scroll-mt-24"><Devices patientId={me.id} editable /></Card>
         </div>
       </main>
+
+      <GuardianAI area="patient" me={me} />
 
       <MobileNav className="lg:hidden"
         tabs={[

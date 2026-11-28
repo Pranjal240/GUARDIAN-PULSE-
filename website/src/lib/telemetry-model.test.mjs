@@ -6,6 +6,7 @@ import {
   buildMedications,
   buildStarterChat,
   generateHistory,
+  initialMetricSchedule,
   initialVitals,
   mulberry32,
   personaFor,
@@ -45,13 +46,26 @@ test('vitals evolve smoothly over steps and respect patient mode', () => {
   let current = initialVitals('patient_parkinson', 'parkinson', now, rand).vitals
   for (let i = 0; i < 12; i++) {
     const next = stepVitals(current, 'patient_parkinson', 'parkinson', 'light_activity', rand)
-    assert.ok(Math.abs(next.bpm - current.bpm) <= 12, 'bpm changes smoothly between readings')
+    assert.ok(Math.abs(next.bpm - current.bpm) <= 3, 'bpm changes smoothly between readings')
     current = next
   }
   const parkinsonPersona = personaFor('patient_parkinson', 'parkinson')
   const normalPersona = personaFor('patient_parkinson', 'normal')
   assert.ok(parkinsonPersona.baseTremor > normalPersona.baseTremor)
   assert.ok(parkinsonPersona.baseGait < normalPersona.baseGait)
+})
+
+test('independent physiological schedules keep slow vitals steady while bpm steps', () => {
+  const t0 = Date.parse('2026-11-28T08:00:00Z')
+  const rand = mulberry32(314)
+  const base = initialVitals('patient_calm_01', 'normal', t0, rand).vitals
+  const schedule = initialMetricSchedule(t0, rand)
+  // Force only bpm to be due right away while temperature and SpO2 remain scheduled later
+  schedule.bpm = t0 + 100
+  const after5s = stepVitals(base, 'patient_calm_01', 'normal', 'resting', rand, schedule, t0 + 5000)
+  assert.equal(after5s.body_temp, base.body_temp, 'body temperature does not jitter every 5s')
+  assert.equal(after5s.spo2, base.spo2, 'blood oxygen remains steady on short heartbeat ticks')
+  assert.ok(Math.abs(after5s.bpm - base.bpm) <= 2, 'bpm steps smoothly by at most 2')
 })
 
 test('history covers 1h, 24h, 7d, 30d, and 90d windows smoothly', () => {

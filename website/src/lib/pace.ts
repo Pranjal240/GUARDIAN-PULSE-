@@ -26,4 +26,5 @@ export function shared<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 
 /** A comparable form of a loaded result, to skip redrawing when nothing changed. */
-export const fingerprint = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Map || v instanceof Set ? [...v] : v))
+export const fingerprint = (value: unknown) => JSON.stringify(value, (_, v) =>
+  v instanceof Map || v instanceof Set ? [...v] : typeof v === 'string' && v.length > 2000 ? `${v.length}:${v.slice(-64)}` : v)

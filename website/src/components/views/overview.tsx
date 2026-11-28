@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { AnimatePresence } from 'framer-motion'
 import { CheckCircle2, ChevronRight, HeartPulse, Phone, Search, ShieldCheck, Siren, Users } from 'lucide-react'
 import ActivityFeed from '@/components/activity'
+import { TriageBoard } from '@/components/ai/triage'
 import { ALERT } from '@/components/alert-meta'
 import { EcgTrace } from '@/components/ecg-trace'
 import { AlertRow, ago } from '@/components/staff/parts'
@@ -14,6 +15,7 @@ import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Card, Empty, Head, Kpi, PageHead, Problem } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { actions, useAlerts, usePatients, useRequests } from '@/lib/data'
 import { byOrder, isActiveNow } from '@/lib/order'
@@ -61,6 +63,7 @@ export default function Overview() {
         : <LiquidButton onClick={() => router.push(`${base}/alerts`)}><Siren className="size-4" />Alert history</LiquidButton>}
     </PageHead>
     {error && <Problem message={error} />}
+    {patients && alerts && <TriageBoard patients={patients} alerts={alerts} now={now} onOpen={openPatient} />}
 
     <div className="dash">
       <div className="grid [grid-area:s1]"><Kpi icon={Users} tone="green" label={admin ? 'Patients' : 'My patients'} value={patients?.length} foot={`+${newThisWeek} this week`} onClick={() => router.push(`${base}/patients`)} /></div>
@@ -99,7 +102,7 @@ export default function Overview() {
                   <button type="button" onClick={() => openPatient(p.id)} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-1.5 text-left transition-colors hover:bg-sand/40">
                     <Avatar name={p.name} url={p.avatar_url} size={38} />
                     <span className="min-w-0 flex-1"><b className="block truncate text-sm">{p.name}</b><span className="block truncate text-xs text-muted">{p.needs_support ? 'Asking for support' : isActiveNow(p, now) ? 'Active now' : `Seen ${ago(p.last_active, now)}`}</span></span>
-                    <span className={cn('rounded-lg px-2 py-1 font-mono text-xs font-bold whitespace-nowrap', PILL[vitals ? bpmTone(vitals.bpm, p) : FEED[state].tone])}>{vitals?.bpm ?? FEED[state].label}</span>
+                    <span className={cn('rounded-lg px-2 py-1 font-mono text-xs font-bold whitespace-nowrap', PILL[vitals ? bpmTone(vitals.bpm, p) : FEED[state].tone])}>{vitals?.bpm != null ? <RollingNumber value={vitals.bpm} className="!text-current" /> : FEED[state].label}</span>
                   </button>
                 </li>
               ))}
@@ -110,7 +113,7 @@ export default function Overview() {
         <section className="swirl rounded-[24px] p-4 sm:p-5">
           <p className="text-[19px] font-semibold">Live monitor</p>
           <p className="truncate text-xs text-beige">{watch?.state === 'live' ? watch.p.name : 'No monitor is live right now'}</p>
-          <p className="mt-3 font-display text-[44px] leading-none font-bold">{watch?.vitals?.bpm ?? 'Off'}<span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
+          <p className="mt-3 font-display text-[44px] leading-none font-bold"><RollingNumber value={watch?.vitals?.bpm ?? null} fallback="Off" className="!text-current" /><span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
           <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} className="mt-3 !h-20" />
           <LiquidButton variant="beige" size="sm" className="mt-3 w-full" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
         </section>

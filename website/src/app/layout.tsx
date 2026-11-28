@@ -14,7 +14,8 @@ export const metadata: Metadata = {
   description: 'Real-time heart, vitals and emergency monitoring for patients and their care teams.',
 }
 // "cover" lets the bottom bar pad itself clear of the home indicator
-export const viewport: Viewport = { themeColor: '#15110d', viewportFit: 'cover' }
+// the on-screen keyboard shrinks the page, so a chat box stays above it
+export const viewport: Viewport = { themeColor: '#15110d', viewportFit: 'cover', interactiveWidget: 'resizes-content' }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
