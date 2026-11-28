@@ -1,0 +1,16 @@
+{
+  "name": "guardian-pulse-backend",
+  "version": "1.0.0",
+  "description": "Guardian Pulse Railway WebSocket and REST Backend for ESP32 ECG streaming",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {}
+}
