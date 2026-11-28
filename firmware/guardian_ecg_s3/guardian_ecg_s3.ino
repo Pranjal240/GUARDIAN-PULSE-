@@ -1,87 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Guardian Pulse — ESP32-S3 Real-Time ECG Wi-Fi Streaming Firmware
+ * Guardian Pulse / NPG-Lite — ESP32-S3 BLE Real-Time ECG Firmware
  *
- * Target: ESP32-S3 Dev Module (ESP32 Arduino core 3.x / 4.x)
- * Sensor: Upside Down Labs BioAmp EXG Pill / Heart BioAmp Candy
- * Protocol: Binary WebSockets over Wi-Fi (112-byte frames at 500 Hz, 10 fps)
- * Backend: Railway Node.js Server
- * (wss://guardian-pulse-production.up.railway.app/ws/device)
+ * Compatible with Upside Down Labs NPG-Lite-Cardio & Guardian Pulse Web App
+ * Target: ESP32-S3 Dev Module (ESP32 Arduino core 4.0.0+)
+ * Sensor: Upside Down Labs BioAmp EXG Pill on GPIO 4 (ADC1_CH3)
+ * Sample Rate: 500 Hz (Hardware Timer)
+ * Protocol: Bluetooth Low Energy GATT (10 samples per 70-byte notification)
  *
  * Hardware Wiring:
  *   BioAmp VCC  -> ESP32 3V3
  *   BioAmp GND  -> ESP32 GND
- *   BioAmp OUT  -> ESP32 GPIO 4 (ADC1_CH3 on ESP32-S3, safe with Wi-Fi)
- *                  (Classic ESP32 uses GPIO 34 / ADC1_CH6)
- *
- * Dependencies (install via Arduino Library Manager):
- *   - "WebSockets" by Markus Sattler (v2.4.0+)
+ *   BioAmp OUT  -> ESP32 GPIO 4 (ADC1_CH3 on ESP32-S3)
  */
 
 #include <Arduino.h>
-#include <WebSocketsClient.h>
-#include <WiFi.h>
-#include <WiFiMulti.h>
-#include <esp_random.h>
+#include <BLE.h>
 
-// ----- Pin Configuration -----
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-// ESP32-S3: ADC1 channels are GPIO 1..10. GPIO 4 is ADC1_CH3 (works
-// concurrently with Wi-Fi)
+#define BLE_DEVICE_NAME "NPG-Lite-BioAmp"
+
+// Official NPG-Lite GATT UUIDs
+static const BLEUUID SERVICE_UUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+static const BLEUUID DATA_CHAR_UUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
+static const BLEUUID CONTROL_CHAR_UUID("0000ff01-0000-1000-8000-00805f9b34fb");
+
 #define ECG_PIN 4
-#else
-// Classic ESP32: GPIO 34 is ADC1_CH6
-#define ECG_PIN 34
-#endif
+#define SAMPLE_RATE 500       // 500 Hz
+#define TIMER_FREQ 1000000UL  // 1 MHz timer base tick
+#define SAMPLES_PER_BLOCK 10  // 10 samples per notification
+#define BYTES_PER_SAMPLE 7    // 1 byte counter + 3x 16-bit channels = 7 bytes
+#define PACKET_LEN (SAMPLES_PER_BLOCK * BYTES_PER_SAMPLE) // 70 bytes
+#define BAUD_RATE 115200
 
-// ----- Sampling & Protocol Parameters -----
-#define SAMPLE_RATE 500      // 500 samples per second
-#define TIMER_FREQ 1000000UL // 1 MHz timer base tick
-#define SAMPLES_PER_FRAME                                                      \
-  50                  // 50 samples per frame -> 10 frames per second (100 ms)
-#define HEADER_LEN 12 // 12-byte little endian header
-#define FRAME_LEN (HEADER_LEN + SAMPLES_PER_FRAME * 2) // 112 bytes
-#define RING_BUFFER_SIZE 5000 // 10-second ring buffer (10 KB SRAM)
-#define BAUD_RATE 230400
+// BLE Server & Characteristics
+BLECharacteristic dataCharacteristic;
+BLECharacteristic controlCharacteristic;
+volatile bool deviceConnected = false;
+volatile bool streamingActive = false;
+String incomingCommand = "";
+volatile bool commandReady = false;
 
-// ----- Provisioning Credentials -----
-// (Replace with values from `node scripts/provision-device.mjs`)
-const char *DEVICE_ID = "GP-PND08PYD";
-const char *DEVICE_SECRET =
-    "138ccc72b95774d8aaecfae81c0217bb23258a34d661fd302eb1d607e4dbf8a3";
+// Sampling buffers
+uint8_t packetBuffer[PACKET_LEN];
+uint8_t blockSampleCount = 0;
+uint8_t sampleSeqCounter = 0;
 
-// ----- Wi-Fi Configuration -----
-// Add your local Wi-Fi networks here:
-const char *WIFI_SSID = "OnePlus";
-const char *WIFI_PASS = "123456780";
-
-// ----- Backend WebSocket Server -----
-const char *WS_HOST = "guardian-pulse-production.up.railway.app";
-const uint16_t WS_PORT = 443;
-const char *WS_PATH = "/ws/device";
-
-// ----- Globals -----
-WebSocketsClient webSocket;
-WiFiMulti wifiMulti;
-hw_timer_t *sampleTimer = NULL;
-portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
-
-// 10-second ring buffer for ADC samples
-volatile uint16_t ringBuffer[RING_BUFFER_SIZE];
-volatile size_t ringHead = 0;
-volatile size_t ringTail = 0;
-volatile uint32_t sampleCounter = 0;
-volatile uint32_t overflowCount = 0;
 volatile uint32_t pendingSamples = 0;
-volatile bool timerRunning = false;
+portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
+hw_timer_t *sampleTimer = NULL;
 
-uint32_t bootId = 0;
-uint8_t frameBuffer[FRAME_LEN];
-bool isWsConnected = false;
-unsigned long lastStatsPrint = 0;
-uint32_t framesSent = 0;
-
-// Hardware Timer ISR — only increments counter (analogRead inside ISR is not safe on ESP32)
 void IRAM_ATTR onSampleTimer() {
   portENTER_CRITICAL_ISR(&timerMux);
   pendingSamples++;
@@ -96,165 +63,181 @@ uint32_t takePendingSamples() {
   return n;
 }
 
-// WebSocket Event Handler
-void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
-  switch (type) {
-  case WStype_DISCONNECTED:
-    isWsConnected = false;
-    Serial.println("[WSS] Disconnected from server");
-    break;
+void startSampling() {
+  if (streamingActive) return;
+  blockSampleCount = 0;
+  takePendingSamples();
+  streamingActive = true;
+  timerRestart(sampleTimer);
+  timerStart(sampleTimer);
+  Serial.println("[BLE] Streaming STARTED (500 Hz)");
+}
 
-  case WStype_CONNECTED:
-    isWsConnected = true;
-    Serial.println("[WSS] Connected to Guardian Pulse streaming endpoint!");
-    break;
+void stopSampling() {
+  if (!streamingActive) return;
+  streamingActive = false;
+  timerStop(sampleTimer);
+  blockSampleCount = 0;
+  takePendingSamples();
+  Serial.println("[BLE] Streaming STOPPED");
+}
 
-  case WStype_TEXT:
-    Serial.printf("[WSS Message] %s\n", payload);
-    break;
+void processCommand(String cmd) {
+  cmd.trim();
+  cmd.toUpperCase();
+  Serial.printf("[Command] Received: %s\n", cmd.c_str());
 
-  case WStype_ERROR:
-    Serial.printf("[WSS Error] length: %u\n", length);
-    break;
-
-  default:
-    break;
+  if (cmd == "START") {
+    startSampling();
+  } else if (cmd == "STOP") {
+    stopSampling();
+  } else if (cmd == "STATUS") {
+    Serial.printf("[Status] %s\n", streamingActive ? "RUNNING" : "STOPPED");
+  } else if (cmd == "WHORU") {
+    Serial.println("[WHORU] NPG-Lite-BioAmp");
   }
+}
+
+void setupBLE() {
+  Serial.printf("Initializing BLE as: %s\n", BLE_DEVICE_NAME);
+  BTStatus initStatus = BLE.begin(BLE_DEVICE_NAME);
+  if (!initStatus) {
+    Serial.printf("BLE initialization FAILED: %s\n", initStatus.toString());
+    while (true) delay(1000);
+  }
+  BLE.setMTU(247);
+
+  BLEServer server = BLE.createServer();
+  if (!server) {
+    Serial.println("Server creation failed!");
+    while (true) delay(1000);
+  }
+
+  server.onConnect([](BLEServer s, const BLEConnInfo &conn) {
+    deviceConnected = true;
+    Serial.printf("Client connected: %s (MTU %d)\n", conn.getAddress().toString().c_str(), conn.getMTU());
+  });
+
+  server.onDisconnect([](BLEServer s, const BLEConnInfo &conn, uint8_t reason) {
+    deviceConnected = false;
+    stopSampling();
+    Serial.printf("Client disconnected (reason 0x%02X). Restarting advertising...\n", reason);
+    BLE.startAdvertising();
+  });
+
+  BLEService service = server.createService(SERVICE_UUID);
+  if (!service) {
+    Serial.println("Service creation failed!");
+    while (true) delay(1000);
+  }
+
+  // Data Characteristic: Notify + Read (70 bytes per notification)
+  dataCharacteristic = service.createCharacteristic(
+    DATA_CHAR_UUID,
+    BLEProperty::Read | BLEProperty::Notify,
+    BLEPermission::ReadOpen
+  );
+
+  // Control Characteristic: Write + WriteNR
+  controlCharacteristic = service.createCharacteristic(
+    CONTROL_CHAR_UUID,
+    BLEProperty::Write | BLEProperty::WriteNR,
+    BLEPermission::WriteOpen
+  );
+
+  controlCharacteristic.onWrite([](BLECharacteristic c, const BLEConnInfo &conn) {
+    String val = c.getStringValue();
+    if (val.length() > 0 && !commandReady) {
+      incomingCommand = val;
+      commandReady = true;
+    }
+  });
+
+  BTStatus startStatus = server.start();
+  if (!startStatus) {
+    Serial.printf("Server start failed: %s\n", startStatus.toString());
+    while (true) delay(1000);
+  }
+
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.addServiceUUID(SERVICE_UUID);
+  BTStatus advStatus = adv.start();
+  if (!advStatus) {
+    Serial.printf("Advertising start failed: %s\n", advStatus.toString());
+    while (true) delay(1000);
+  }
+
+  Serial.println("BLE Advertising started. Ready for connection!");
 }
 
 void setupTimer() {
   sampleTimer = timerBegin(TIMER_FREQ);
   timerAttachInterrupt(sampleTimer, &onSampleTimer);
-  timerAlarm(sampleTimer, TIMER_FREQ / SAMPLE_RATE, true,
-             0); // 2000 us = 500 Hz
-  timerRunning = true;
-  Serial.printf("[Timer] 500 Hz hardware timer running on pin GPIO %d\n",
-                ECG_PIN);
+  timerAlarm(sampleTimer, TIMER_FREQ / SAMPLE_RATE, true, 0); // 2000 us = 500 Hz
+  timerStop(sampleTimer); // Start only on START command
+  Serial.printf("[Timer] 500 Hz hardware timer configured for GPIO %d\n", ECG_PIN);
 }
 
 void setup() {
   Serial.begin(BAUD_RATE);
   delay(1000);
   Serial.println("\n==================================================");
-  Serial.println("  🛡️ GUARDIAN PULSE — ESP32-S3 ECG WI-FI STREAMER");
+  Serial.println("  🛡️ NPG-LITE / GUARDIAN PULSE — BLE ECG STREAMER");
   Serial.println("==================================================");
-  Serial.printf("Device ID:   %s\n", DEVICE_ID);
-  Serial.printf("Sample Rate: %d Hz (12-bit ADC on GPIO %d)\n", SAMPLE_RATE,
-                ECG_PIN);
+  Serial.printf("Device Name: %s\n", BLE_DEVICE_NAME);
+  Serial.printf("Sample Rate: %d Hz (12-bit ADC on GPIO %d)\n", SAMPLE_RATE, ECG_PIN);
+  Serial.println("Zero Wi-Fi RF Noise · Pure BLE GATT Transmission");
   Serial.println("==================================================");
 
-  // 12-bit ADC resolution (0 to 4095)
   analogReadResolution(12);
-  analogSetAttenuation(ADC_11db); // Full 0..3.3V range for BioAmp EXG output
+  analogSetAttenuation(ADC_11db); // Full 0..3.3V range
 
-  // Generate random 32-bit boot cycle ID
-  bootId = esp_random();
-
-  // Connect to Wi-Fi
-  WiFi.mode(WIFI_STA);
-  wifiMulti.addAP(WIFI_SSID, WIFI_PASS);
-  Serial.print("[Wi-Fi] Connecting to Wi-Fi");
-  while (wifiMulti.run() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.printf("\n[Wi-Fi] Connected! IP: %s | RSSI: %d dBm\n",
-                WiFi.localIP().toString().c_str(), WiFi.RSSI());
-
-  // Setup WebSocket Client with TLS (WSS) and authentication headers
-  String customHeaders = "X-Device-Id: " + String(DEVICE_ID) + "\r\n" +
-                         "Authorization: Bearer " + String(DEVICE_SECRET);
-
-  webSocket.beginSSL(WS_HOST, WS_PORT, WS_PATH);
-  webSocket.setExtraHeaders(customHeaders.c_str());
-  webSocket.onEvent(webSocketEvent);
-  webSocket.setReconnectInterval(2000);
-  webSocket.enableHeartbeat(15000, 3000, 2);
-
-  // Start 500 Hz ADC sampling timer
   setupTimer();
+  setupBLE();
+}
+
+void takeSample() {
+  uint16_t adcVal = (uint16_t)analogRead(ECG_PIN);
+
+  size_t offset = blockSampleCount * BYTES_PER_SAMPLE;
+  // Byte 0: Sample counter (0..255)
+  packetBuffer[offset + 0] = sampleSeqCounter++;
+  // Bytes 1-2: CH0 raw ADC (16-bit big-endian)
+  packetBuffer[offset + 1] = (uint8_t)((adcVal >> 8) & 0xFF);
+  packetBuffer[offset + 2] = (uint8_t)(adcVal & 0xFF);
+  // Bytes 3-4: CH1 (0)
+  packetBuffer[offset + 3] = 0;
+  packetBuffer[offset + 4] = 0;
+  // Bytes 5-6: CH2 (0)
+  packetBuffer[offset + 5] = 0;
+  packetBuffer[offset + 6] = 0;
+
+  blockSampleCount++;
+
+  // When 10 samples are accumulated (70 bytes), notify connected client
+  if (blockSampleCount >= SAMPLES_PER_BLOCK) {
+    if (deviceConnected && streamingActive) {
+      dataCharacteristic.notify(packetBuffer, PACKET_LEN);
+    }
+    blockSampleCount = 0;
+  }
 }
 
 void loop() {
-  webSocket.loop();
-
-  // Drain pending samples counted by the hardware timer ISR
   uint32_t due = takePendingSamples();
-  while (due > 0) {
-    uint16_t rawAdc = (uint16_t)analogRead(ECG_PIN);
-
-    portENTER_CRITICAL(&timerMux);
-    size_t nextHead = (ringHead + 1) % RING_BUFFER_SIZE;
-    if (nextHead != ringTail) {
-      ringBuffer[ringHead] = rawAdc;
-      ringHead = nextHead;
-      sampleCounter++;
-    } else {
-      overflowCount++;
+  if (streamingActive && due > 0) {
+    for (uint32_t i = 0; i < due; i++) {
+      takeSample();
     }
-    portEXIT_CRITICAL(&timerMux);
-    due--;
   }
 
-  // Check if we have at least 50 samples in the ring buffer to send
-  size_t availableSamples = 0;
-  portENTER_CRITICAL(&timerMux);
-  if (ringHead >= ringTail) {
-    availableSamples = ringHead - ringTail;
-  } else {
-    availableSamples = RING_BUFFER_SIZE - ringTail + ringHead;
-  }
-  portEXIT_CRITICAL(&timerMux);
-
-  if (availableSamples >= SAMPLES_PER_FRAME && isWsConnected) {
-    // 1. Pack 12-byte little-endian header
-    uint32_t firstSampleIndex = 0;
-
-    portENTER_CRITICAL(&timerMux);
-    firstSampleIndex = sampleCounter - availableSamples;
-    portEXIT_CRITICAL(&timerMux);
-
-    // Version = 1, Flags = 0
-    frameBuffer[0] = 1;
-    frameBuffer[1] = 0;
-    // sampleCount = 50 (Little Endian)
-    frameBuffer[2] = (uint8_t)(SAMPLES_PER_FRAME & 0xFF);
-    frameBuffer[3] = (uint8_t)((SAMPLES_PER_FRAME >> 8) & 0xFF);
-    // bootId (Little Endian)
-    frameBuffer[4] = (uint8_t)(bootId & 0xFF);
-    frameBuffer[5] = (uint8_t)((bootId >> 8) & 0xFF);
-    frameBuffer[6] = (uint8_t)((bootId >> 16) & 0xFF);
-    frameBuffer[7] = (uint8_t)((bootId >> 24) & 0xFF);
-    // firstSampleIndex (Little Endian)
-    frameBuffer[8] = (uint8_t)(firstSampleIndex & 0xFF);
-    frameBuffer[9] = (uint8_t)((firstSampleIndex >> 8) & 0xFF);
-    frameBuffer[10] = (uint8_t)((firstSampleIndex >> 16) & 0xFF);
-    frameBuffer[11] = (uint8_t)((firstSampleIndex >> 24) & 0xFF);
-
-    // 2. Pack 50 samples (2 bytes each = 100 bytes)
-    for (size_t i = 0; i < SAMPLES_PER_FRAME; i++) {
-      uint16_t val = 0;
-      portENTER_CRITICAL(&timerMux);
-      val = ringBuffer[ringTail];
-      ringTail = (ringTail + 1) % RING_BUFFER_SIZE;
-      portEXIT_CRITICAL(&timerMux);
-
-      frameBuffer[HEADER_LEN + i * 2] = (uint8_t)(val & 0xFF);
-      frameBuffer[HEADER_LEN + i * 2 + 1] = (uint8_t)((val >> 8) & 0xFF);
-    }
-
-    // 3. Transmit binary frame over WSS
-    webSocket.sendBIN(frameBuffer, FRAME_LEN);
-    framesSent++;
+  if (commandReady) {
+    String cmd = incomingCommand;
+    commandReady = false;
+    processCommand(cmd);
   }
 
-  // Periodic serial stats every 2 seconds
-  unsigned long now = millis();
-  if (now - lastStatsPrint >= 2000) {
-    lastStatsPrint = now;
-    Serial.printf("[Status] Frames Sent: %u | Total Samples: %u | Overflows: "
-                  "%u | Connected: %s\n",
-                  framesSent, sampleCounter, overflowCount,
-                  isWsConnected ? "YES" : "NO");
+  if (Serial.available()) {
+    processCommand(Serial.readStringUntil('\n'));
   }
 }
