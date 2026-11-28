@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { ArrowUpRight } from 'lucide-react'
 import { useId, type ComponentType, type HTMLAttributes, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { RollingNumber } from './rolling-number'
 import StatsCounter from './stats-counter'
 
 export const EASE = [0.22, 1, 0.36, 1] as const
@@ -81,7 +82,7 @@ export function Kpi({ icon: I, label, value, suffix, foot, tone = 'dim', delay =
         )}
       </span>
       <span className="mt-auto pt-3 font-display text-[44px] leading-none font-bold tracking-tight sm:text-[50px]">
-        {value == null ? <span className="text-2xl">No data</span> : still ? value : <StatsCounter value={value} duration={0.9} />}
+        {value == null ? <span className="text-2xl">No data</span> : still ? <RollingNumber value={value} className={strong ? '!text-current' : undefined} /> : <StatsCounter value={value} duration={0.9} />}
         {value != null && suffix && <span className="ml-1.5 text-base font-semibold opacity-70">{suffix}</span>}
       </span>
       {foot && <span className="mt-2 text-[13px] font-medium opacity-80">{foot}</span>}
