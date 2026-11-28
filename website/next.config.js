@@ -2,6 +2,8 @@
 const nextConfig = {
   turbopack: { root: __dirname },
   poweredByHeader: false,
+  // a second server can run from its own build folder without disturbing the first
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   async headers() {
     return [{
       source: '/:path*',

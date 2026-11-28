@@ -2,15 +2,13 @@
 // Never import from a client component.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Mode } from "./data";
-import { ECG_FRESH_MS, ECG_MONITOR } from "./ecg-live";
+import { ECG_RELEASE_MS } from "./ecg-live";
 import type { Role } from "./roles";
 import { adminDb, dbReady } from "./session";
-import { ACTIVE_SESSION_MS, isSessionActive } from "./vitals";
+import { isSessionActive } from "./vitals";
 import {
   buildClinicalNote,
-  buildHistoricalAlerts,
   buildMedications,
-  buildStarterChat,
   generateHistory,
   hashString,
   initialMetricSchedule,
@@ -53,7 +51,6 @@ interface TelemetryRuntime {
   provisioned: Set<string>;
   historyChecked: Set<string>;
   lastTickAt: number;
-  nextActivityEventAt: number;
   nextPruneAt: number;
   cleanedLegacy: boolean;
 }
@@ -69,7 +66,6 @@ function runtime(): TelemetryRuntime {
     provisioned: new Set(),
     historyChecked: new Set(),
     lastTickAt: 0,
-    nextActivityEventAt: Date.now() + 25_000,
     nextPruneAt: Date.now() + 300_000,
     cleanedLegacy: false,
   };
@@ -136,9 +132,9 @@ async function staffDoctors(
 }
 
 /**
- * Ensures one user has realistic initial monitoring data (vitals, 7-day history,
- * medications, clinical note, alerts, care team link) on their first sign-in.
- * Respects real hardware (`source = 'device'`) and explicit admin off-switches.
+ * Links a patient to a care team and, once monitoring is on (an ECG monitor, or an
+ * admin or doctor switch), loads vitals, history, medications, a note and alerts.
+ * Signing in never switches monitoring on. A medical kit supplies its own data.
  */
 export async function provisionUserTelemetry(
   db: SupabaseClient,
@@ -182,19 +178,15 @@ export async function provisionUserTelemetry(
   if (!profile) return;
 
   const p = profile as ProfileRow;
-  const hasRealDevice =
-    existingVitals?.source === "device" || (deviceEcgCount ?? 0) > 0;
+  const hasRealDevice = (deviceEcgCount ?? 0) > 0;
+  // a "device" vitals row without kit readings belongs to a connected ECG monitor
+  const onMonitor = existingVitals?.source === "device" && !hasRealDevice;
   const lastAudit = priorAudit?.[0] as
     | { action: string; created_at: string }
     | undefined;
   const adminDisabled = lastAudit?.action === "monitor_disabled";
-  const recentSession = Boolean(
-    p.last_active && now - Date.parse(p.last_active) <= ACTIVE_SESSION_MS,
-  );
   const shouldActivate =
-    !hasRealDevice &&
-    !adminDisabled &&
-    (recentSession || Boolean(options?.forceEnable));
+    !hasRealDevice && !adminDisabled && Boolean(options?.forceEnable);
 
   if (role === "doctor") {
     await provisionDoctorAssignments(db, userId);
@@ -206,6 +198,31 @@ export async function provisionUserTelemetry(
     const { activity, vitals } = initialVitals(p.id, mode, now, rand);
     const staff = await staffDoctors(db);
     const primaryAuthor = staff[0];
+
+    // patients are linked even while monitoring is off, so a doctor can switch it on
+    const { count: linkCount } = await db
+      .from("doctor_assignments")
+      .select("patient_id", { count: "exact", head: true })
+      .eq("patient_id", p.id);
+    if (
+      (linkCount ?? 0) === 0 &&
+      (p.role === "patient" || p.role === "pending") &&
+      staff.length > 0
+    ) {
+      // Assign up to 2 care team members so Doctor & Admin-as-Doctor panels are linked immediately
+      const chosen = [staff[hashString(p.id) % staff.length]];
+      const owner = staff.find((s) => s.id !== chosen[0].id);
+      if (owner) chosen.push(owner);
+      await db.from("doctor_assignments").upsert(
+        chosen.map((d) => ({ doctor_id: d.id, patient_id: p.id })),
+        { onConflict: "doctor_id,patient_id", ignoreDuplicates: true },
+      );
+    }
+
+    if (!(p.monitor_enabled || shouldActivate)) {
+      runtime().provisioned.add(p.id);
+      return;
+    }
 
     if (!p.monitor_enabled && shouldActivate) {
       await db
@@ -233,9 +250,6 @@ export async function provisionUserTelemetry(
       { count: ecgCount },
       { count: medCount },
       { count: noteCount },
-      { count: alertCount },
-      { count: chatCount },
-      { count: linkCount },
     ] = await Promise.all([
       db
         .from("ecg_readings")
@@ -249,21 +263,10 @@ export async function provisionUserTelemetry(
         .from("doctor_notes")
         .select("id", { count: "exact", head: true })
         .eq("patient_id", p.id),
-      db
-        .from("alerts")
-        .select("id", { count: "exact", head: true })
-        .eq("patient_id", p.id),
-      db
-        .from("chat_messages")
-        .select("id", { count: "exact", head: true })
-        .eq("patient_id", p.id),
-      db
-        .from("doctor_assignments")
-        .select("patient_id", { count: "exact", head: true })
-        .eq("patient_id", p.id),
     ]);
 
-    if ((ecgCount ?? 0) < 12) {
+    // with an ECG monitor connected, heart history is only what it measured
+    if (!onMonitor && (ecgCount ?? 0) < 12) {
       const history = generateHistory(p.id, mode, now, vitals.bpm).map(
         (row) => ({
           patient_id: p.id,
@@ -303,48 +306,6 @@ export async function provisionUserTelemetry(
       });
     }
 
-    if (
-      (alertCount ?? 0) === 0 &&
-      (p.role === "patient" || p.role === "pending")
-    ) {
-      const alerts = buildHistoricalAlerts(p.id, now, false).map((a) => ({
-        patient_id: p.id,
-        ...a,
-      }));
-      await db.from("alerts").insert(alerts);
-    }
-
-    if (
-      (chatCount ?? 0) === 0 &&
-      (p.role === "patient" || p.role === "pending") &&
-      rand() < 0.65
-    ) {
-      const msgs = buildStarterChat(p.id, now).map((m) => ({
-        patient_id: p.id,
-        sender: m.sender,
-        sender_id: m.sender === "patient" ? p.id : (primaryAuthor?.id ?? null),
-        body: m.body,
-        read: m.read,
-        created_at: m.created_at,
-      }));
-      await db.from("chat_messages").insert(msgs);
-    }
-
-    if (
-      (linkCount ?? 0) === 0 &&
-      (p.role === "patient" || p.role === "pending") &&
-      staff.length > 0
-    ) {
-      // Assign up to 2 care team members so Doctor & Admin-as-Doctor panels are linked immediately
-      const chosen = [staff[hashString(p.id) % staff.length]];
-      const owner = staff.find((s) => s.id !== chosen[0].id);
-      if (owner) chosen.push(owner);
-      await db.from("doctor_assignments").upsert(
-        chosen.map((d) => ({ doctor_id: d.id, patient_id: p.id })),
-        { onConflict: "doctor_id,patient_id", ignoreDuplicates: true },
-      );
-    }
-
     const rt = runtime();
     rt.provisioned.add(p.id);
     if ((p.monitor_enabled || shouldActivate) && !rt.states.has(p.id)) {
@@ -382,6 +343,38 @@ export async function ensureUserProvisionedCached(
   }
   await provisionUserTelemetry(db, userId, role);
   rt.provisioned.add(userId);
+}
+
+/**
+ * The ECG monitor has gone. Monitoring that staff switched on (it has a switch-on time)
+ * carries on with generated readings; monitoring the monitor itself started ends.
+ */
+export async function releaseMonitor(
+  db: SupabaseClient,
+  patientId: string,
+  enabledAt: string | null,
+) {
+  runtime().states.delete(patientId);
+  if (enabledAt) {
+    await db
+      .from("vitals")
+      .update({ source: "generated" })
+      .eq("patient_id", patientId)
+      .eq("source", "device");
+    return;
+  }
+  await Promise.all([
+    db
+      .from("profiles")
+      .update({ monitor_enabled: false })
+      .eq("id", patientId)
+      .is("monitor_enabled_at", null),
+    db
+      .from("vitals")
+      .delete()
+      .eq("patient_id", patientId)
+      .eq("source", "device"),
+  ]);
 }
 
 /** Ensures a doctor or practising admin has linked patients in `doctor_assignments`. */
@@ -430,78 +423,6 @@ export async function backfillAllLoggedInPatients(
   }
 }
 
-async function emitWardActivity(
-  db: SupabaseClient,
-  patients: ProfileRow[],
-  now: number,
-) {
-  if (!patients.length) return;
-  const { data: activeAlerts } = await db
-    .from("alerts")
-    .select("id, patient_id, type, created_at, timeline")
-    .eq("status", "active")
-    .order("created_at", { ascending: true });
-
-  const open = activeAlerts ?? [];
-  const older = open.find(
-    (a) =>
-      a.type !== "emergency_sos" && now - Date.parse(a.created_at) > 8 * 60_000,
-  );
-
-  if (older) {
-    const resolvedAt = new Date(now).toISOString();
-    const nextTimeline = [
-      ...(Array.isArray(older.timeline) ? older.timeline : []),
-      { step: "Resolved", at: resolvedAt },
-    ];
-    await db
-      .from("alerts")
-      .update({
-        status: "resolved",
-        resolved_at: resolvedAt,
-        timeline: nextTimeline,
-      })
-      .eq("id", older.id);
-    const who = patients.find((p) => p.id === older.patient_id);
-    await db.from("audit_log").insert({
-      action: "alert_resolved",
-      performed_by: null,
-      performed_by_name: "Care Coordination",
-      target_user_id: older.patient_id,
-      target_user_name: who?.name ?? "Patient",
-      details: "Alert marked safe",
-    });
-    return;
-  }
-
-  if (open.length < 3) {
-    const candidates = patients.filter(
-      (p) => p.role === "patient" || p.role === "pending",
-    );
-    if (!candidates.length) return;
-    const pick = candidates[Math.floor(Math.random() * candidates.length)];
-    const rt = runtime();
-    const sim = rt.states.get(pick.id);
-    const kind =
-      pick.mode === "parkinson" || (sim?.vitals.tremor_score ?? 0) >= 16
-        ? "parkinson"
-        : (sim?.vitals.stress ?? 0) >= 42
-          ? "panic"
-          : "cardiac";
-    const at = new Date(now).toISOString();
-    await db.from("alerts").insert({
-      patient_id: pick.id,
-      type: kind,
-      status: "active",
-      created_at: at,
-      timeline: [
-        { step: "Activity change flagged", at },
-        { step: "Care team notified", at },
-      ],
-    });
-  }
-}
-
 /**
  * Advances telemetry only for monitored non-device patients whose own variable
  * 3-10s schedule has elapsed.
@@ -516,12 +437,8 @@ export async function tickTelemetry(db: SupabaseClient) {
   try {
     await cleanLegacyLabels(db);
 
-    const [
-      { data: profiles },
-      { data: vitalsRows },
-      { data: deviceReadings },
-      { data: monitorReadings },
-    ] = await Promise.all([
+    const [{ data: profiles }, { data: vitalsRows }, { data: deviceReadings }] =
+      await Promise.all([
         db
           .from("profiles")
           .select(
@@ -534,20 +451,7 @@ export async function tickTelemetry(db: SupabaseClient) {
           .select("patient_id")
           .eq("source", "device")
           .is("motion->>monitor", null),
-        db
-          .from("ecg_readings")
-          .select("patient_id, bpm")
-          .eq("motion->>monitor", ECG_MONITOR)
-          .gte("recorded_at", new Date(now - ECG_FRESH_MS).toISOString())
-          .order("recorded_at"),
       ]);
-    // latest measured heart rate per patient with a connected ECG monitor
-    // shortcut: one query per tick; add an index on motion->>'monitor' if this table grows large
-    const measured = new Map(
-      ((monitorReadings ?? []) as { patient_id: string; bpm: number }[]).map(
-        (r) => [r.patient_id, r.bpm],
-      ),
-    );
 
     const monitored = (profiles ?? []) as ProfileRow[];
     if (!monitored.length) return { updated: 0 };
@@ -556,7 +460,6 @@ export async function tickTelemetry(db: SupabaseClient) {
     const deviceLocked = new Set<string>();
     for (const v of (vitalsRows ?? []) as VitalsRow[]) {
       vitalsMap.set(v.patient_id, v);
-      if (v.source === "device") deviceLocked.add(v.patient_id);
     }
     for (const r of (deviceReadings ?? []) as { patient_id: string }[]) {
       deviceLocked.add(r.patient_id);
@@ -565,7 +468,6 @@ export async function tickTelemetry(db: SupabaseClient) {
     const vitalsBatch: Record<string, unknown>[] = [];
     const readingsBatch: Record<string, unknown>[] = [];
     const expiredIds: string[] = [];
-    const activeMonitored: ProfileRow[] = [];
     const activeIds = new Set(monitored.map((m) => m.id));
     for (const staleId of rt.historyChecked) {
       if (!activeIds.has(staleId)) {
@@ -576,13 +478,18 @@ export async function tickTelemetry(db: SupabaseClient) {
 
     for (const p of monitored) {
       if (deviceLocked.has(p.id)) continue;
+      const row = vitalsMap.get(p.id);
+      const onMonitor = row?.source === "device";
+      if (onMonitor && now - Date.parse(row.updated_at) > ECG_RELEASE_MS) {
+        await releaseMonitor(db, p.id, p.monitor_enabled_at);
+        continue;
+      }
       if (!isSessionActive(p, now)) {
         expiredIds.push(p.id);
         rt.states.delete(p.id);
         rt.historyChecked.delete(p.id);
         continue;
       }
-      activeMonitored.push(p);
 
       let sim = rt.states.get(p.id);
       const existing = vitalsMap.get(p.id);
@@ -630,25 +537,10 @@ export async function tickTelemetry(db: SupabaseClient) {
         };
         rt.states.set(p.id, sim);
 
-        // Restore full multi-week history if an admin previously cleared readings via OFF -> ON toggle
+        // load the rest of the record the first time this patient is seen monitored
         if (!rt.historyChecked.has(p.id)) {
           rt.historyChecked.add(p.id);
-          const { count } = await db
-            .from("ecg_readings")
-            .select("id", { count: "exact", head: true })
-            .eq("patient_id", p.id);
-          if ((count ?? 0) < 12) {
-            const history = generateHistory(p.id, mode, now, seed.bpm).map(
-              (row) => ({
-                patient_id: p.id,
-                ...row,
-                source: "generated" as const,
-              }),
-            );
-            for (let i = 0; i < history.length; i += 100) {
-              readingsBatch.push(...history.slice(i, i + 100));
-            }
-          }
+          await provisionUserTelemetry(db, p.id, p.role);
         }
       }
 
@@ -675,9 +567,6 @@ export async function tickTelemetry(db: SupabaseClient) {
         sim.metricDueAt,
         now,
       );
-      // a connected ECG monitor decides the heart rate; every other vital stays generated
-      const real = measured.get(p.id);
-      if (real !== undefined) nextVitals.bpm = real;
       sim.vitals = nextVitals;
       sim.nextDueAt = now + pickNextIntervalMs(sim.activity);
 
@@ -686,6 +575,19 @@ export async function tickTelemetry(db: SupabaseClient) {
       );
       const staleSoon =
         !existing || now - Date.parse(existing.updated_at) > 25_000;
+      if (onMonitor) {
+        // heart figures and the timestamp belong to the monitor: write only the rest
+        const rest: Partial<VitalValues> = { ...nextVitals };
+        delete rest.bpm;
+        delete rest.hrv;
+        delete rest.heart_rhythm;
+        await db
+          .from("vitals")
+          .update(rest)
+          .eq("patient_id", p.id)
+          .eq("source", "device");
+        continue;
+      }
       if (changed || staleSoon) {
         // Offset timestamps slightly within the tick window so records look organic
         const stamp = new Date(
@@ -698,8 +600,7 @@ export async function tickTelemetry(db: SupabaseClient) {
           updated_at: stamp,
         });
 
-        // the monitor writes its own history
-        if (real === undefined && now >= sim.nextHistoryAt) {
+        if (now >= sim.nextHistoryAt) {
           sim.nextHistoryAt = now + Math.round(22_000 + Math.random() * 16_000);
           readingsBatch.push({
             patient_id: p.id,
@@ -734,11 +635,6 @@ export async function tickTelemetry(db: SupabaseClient) {
     }
     if (readingsBatch.length) {
       writes.push(db.from("ecg_readings").insert(readingsBatch));
-    }
-    if (now >= rt.nextActivityEventAt && activeMonitored.length) {
-      rt.nextActivityEventAt =
-        now + Math.round(45_000 + Math.random() * 55_000);
-      writes.push(emitWardActivity(db, activeMonitored, now));
     }
     if (now >= rt.nextPruneAt) {
       rt.nextPruneAt = now + 600_000;

@@ -12,11 +12,11 @@ import AILoader from '@/components/smoothui/ai-loader'
 import AIMessage from '@/components/smoothui/ai-message'
 import AIPromptInput from '@/components/smoothui/ai-prompt-input'
 import AIReasoning from '@/components/smoothui/ai-reasoning'
-import AIResponse from '@/components/smoothui/ai-response'
 import AISources from '@/components/smoothui/ai-sources'
 import AISuggestions from '@/components/smoothui/ai-suggestions'
 import AIToolCall from '@/components/smoothui/ai-tool-call'
 import SiriOrb from '@/components/smoothui/siri-orb'
+import Answer from '@/components/ai/answer'
 import { askAI, reveal, type AIEvent } from '@/lib/ai-client'
 import type { Proposal } from '@/lib/ai-tools'
 import { actions, type Patient } from '@/lib/data'
@@ -49,12 +49,17 @@ const pageFor = (area: Area, title: string) => {
   return base + (/heart/i.test(title) ? '/ecg' : /alert/i.test(title) ? '/alerts' : /chat/i.test(title) ? '/support' : /record|patient/i.test(title) ? '/patients' : '')
 }
 const COLORS = { bg: 'oklch(94% 0.025 85)', c1: '#17613c', c2: '#5fd697', c3: '#bf2e28', c4: '#d9a85a' }
+/** Long chips wrap instead of widening the panel. */
+const CHIPS = 'w-full [&_ul]:max-w-full [&_li]:min-w-0 [&_li]:max-w-full [&_button]:!whitespace-normal [&_button]:text-left'
 const now = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 
 function Orb({ state, size }: { state: AIState; size: string }) {
   const amplitude = useSimulatedAmplitude(state)
   return <SiriOrb amplitude={amplitude} colors={COLORS} size={size} state={state} />
 }
+
+/** A still dot for earlier answers: only the live one keeps moving, so long chats stay smooth. */
+const Dot = () => <span aria-hidden="true" className="block size-[26px] rounded-full bg-[conic-gradient(from_210deg,#17613c,#5fd697,#d9c19a,#bf2e28,#17613c)]" />
 
 function question(p: Proposal, own: boolean) {
   const who = p.patientName
@@ -144,8 +149,8 @@ export default function Panel({ area, me, open, asked, onClose }: { area: Area; 
   return (
     <AnimatePresence>
       {open && (
-        <motion.div ref={sheet} role="dialog" aria-label="Guardian AI" initial={{ opacity: 0, x: 60 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 60 }} transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
-          className="ai-scope fixed inset-0 z-[70] flex h-dvh flex-col overflow-hidden bg-card sm:inset-y-3 sm:right-3 sm:left-auto sm:h-auto sm:w-[440px] sm:rounded-[28px] sm:border sm:border-white/70 sm:bg-card/95 sm:shadow-[0_40px_90px_-30px_rgba(20,12,5,0.65)] sm:backdrop-blur-xl">
+        <motion.div ref={sheet} role="dialog" aria-label="Guardian AI" initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 40 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="ai-scope fixed inset-0 z-[70] flex h-dvh flex-col overflow-hidden bg-card sm:inset-y-3 sm:right-3 sm:left-auto sm:h-auto sm:w-[440px] sm:rounded-[28px] sm:border sm:border-white/70 sm:shadow-[0_40px_90px_-30px_rgba(20,12,5,0.65)]">
           <header className="flex items-center gap-3 border-b border-border px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
             <Orb state={mood} size="40px" />
             <div className="min-w-0 flex-1">
@@ -165,15 +170,15 @@ export default function Panel({ area, me, open, asked, onClose }: { area: Area; 
                     <h3 className="text-xl font-extrabold">Hello, {me.name.split(' ')[0]}</h3>
                     <p className="mx-auto mt-1 max-w-[18rem] text-sm text-muted-foreground">{area === 'patient' ? 'Ask about your heart, readings, medicines or help.' : 'Ask about patients, alerts, trends or have a message drafted.'}</p>
                   </div>
-                  <AISuggestions className="justify-center" label="Start with" onSelect={(s) => ask(s.label)} suggestions={STARTERS[area].map((label) => ({ id: label, label }))} />
+                  <AISuggestions className={`${CHIPS} justify-center`} label="Start with" onSelect={(s) => ask(s.label)} suggestions={STARTERS[area].map((label) => ({ id: label, label }))} />
                 </div>
               ) : turns.map((t, i) => t.role === 'user' ? (
                 <AIMessage key={t.id} from="user" timestamp={t.at}><span className="whitespace-pre-wrap">{t.text}</span></AIMessage>
               ) : (
-                <AIMessage key={t.id} from="assistant" avatar={<Orb size="26px" state={t.state} />} timestamp={t.at} bubble={false}
+                <AIMessage key={t.id} from="assistant" className="[&>div:last-child]:flex-1 [&>div:last-child>div:first-of-type]:!w-full [&>div:last-child>div:first-of-type]:min-w-0" avatar={i === turns.length - 1 && busy ? <Orb size="26px" state={t.state} /> : <Dot />} timestamp={t.at} bubble={false}
                   copyText={t.state === 'done' && t.text ? reveal(t.text, names) : undefined}
                   onRetry={i === turns.length - 1 && !busy ? () => ask(turns[i - 1].text, turns.slice(0, i - 1)) : undefined}>
-                  <div className="flex w-full flex-col gap-3">
+                  <div className="flex w-full min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
                     {t.thoughts && <AIReasoning isStreaming={t.state === 'thinking'} duration={t.seconds}><span className="whitespace-pre-wrap">{reveal(t.thoughts, names)}</span></AIReasoning>}
                     {t.tools.map((tool) => (
                       <AIToolCall key={tool.id} name={LOOKUP[tool.name] ?? tool.name} status={tool.status} summary={tool.summary && reveal(tool.summary, names)}
@@ -182,8 +187,8 @@ export default function Panel({ area, me, open, asked, onClose }: { area: Area; 
                     ))}
                     {t.state === 'thinking' && !t.tools.some((x) => x.status === 'running') && <AILoader label="Thinking" showElapsed variant="dots" />}
                     {t.text && (
-                      <AIResponse className="whitespace-pre-wrap" isStreaming={t.state === 'streaming'} text={reveal(t.text, names)}
-                        citations={t.tools.flatMap((x) => (x.source ? [{ id: x.id, index: x.source.n, title: reveal(x.source.title, names) }] : []))} />
+                      <Answer streaming={t.state === 'streaming'} text={reveal(t.text, names)}
+                        sources={Object.fromEntries(t.tools.flatMap((x) => (x.source ? [[x.source.n, reveal(x.source.title, names)]] : [])))} />
                     )}
                     {t.approvals.map(({ id, proposal }) => (
                       <div key={id}>
@@ -203,7 +208,7 @@ export default function Panel({ area, me, open, asked, onClose }: { area: Area; 
                 </AIMessage>
               ))}
               {!busy && last?.role === 'assistant' && last.state === 'done' && (
-                <AISuggestions label="Follow-ups" onSelect={(s) => ask(s.label)} suggestions={FOLLOW_UPS[area].map((label) => ({ id: label, label }))} />
+                <AISuggestions className={CHIPS} label="Follow-ups" onSelect={(s) => ask(s.label)} suggestions={FOLLOW_UPS[area].map((label) => ({ id: label, label }))} />
               )}
             </div>
           </AIConversation>

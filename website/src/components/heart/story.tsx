@@ -3,9 +3,8 @@
 // The story of Guardian Pulse, told round one heart. The page scrolls normally; the heart stays beside
 // the reader and turns, opens, speeds up or loses an artery to match the board in view. Every board
 // lets the visitor try the idea rather than watch it.
-import Image from 'next/image'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, ArrowDown, BellRing, Camera, HeartPulse, LayoutGrid, LogIn, MapPin, MessageSquare, Phone, Play, ShieldCheck, Siren } from 'lucide-react'
+import { Activity, ArrowDown, BellRing, Camera, LayoutGrid, LogIn, MapPin, MessageSquare, Phone, Play, ShieldCheck, Siren } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { EcgTrace } from '@/components/ecg-trace'
 import FlipFadeText from '@/components/ui/flip-fade-text'
@@ -39,7 +38,7 @@ const WIDE: Key[] = [
 ]
 // tall screens: the heart rests above the board
 const TALL: Partial<Key>[] = [
-  { size: 0.68, ox: 0, oy: 0.49 }, { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.68, ox: 0, oy: 0.44 },
+  { size: 0.61, ox: 0, oy: 0.45 }, { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.68, ox: 0, oy: 0.44 },
   { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.62, ox: 0, oy: 0.46 },
 ]
 
@@ -75,6 +74,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
   const canvas = useRef<HTMLCanvasElement>(null)
   const layers = useRef<(HTMLDivElement | null)[]>([])
   const marker = useRef<HTMLDivElement>(null)
+  const opening = useRef<HTMLDivElement>(null)
   const [chapter, setChapter] = useState(0)
   const [status, setStatus] = useState<'loading' | 'ready' | 'unsupported'>('loading')
   const [part, setPart] = useState(0)
@@ -127,6 +127,10 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
       coord = coord < 0 || still ? target : coord + (target - coord) * ease(9)
       const nearest = Math.round(coord)
       if (nearest !== shown) { shown = nearest; setChapter(nearest) }
+      if (opening.current) {
+        opening.current.style.opacity = String(clamp01(1 - coord * 2.8))
+        opening.current.style.visibility = coord > 0.36 ? 'hidden' : ''
+      }
       layers.current.forEach((layer, k) => { if (layer && k) layer.style.opacity = String(smooth((coord - k + 0.8) / 0.6)) })
       if (!heart) return
       // average real frame time, ignoring stalls and hidden tabs
@@ -216,14 +220,16 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
           <span className="gp-ripple absolute inset-0 rounded-full border-2 border-[#f2d9a6]" />
           <span className="size-3.5 rounded-full border-2 border-card bg-night shadow-[0_0_14px_rgba(0,0,0,0.6)]" />
         </div>
-        {status !== 'ready' && (
-          <div className="pointer-events-none absolute inset-x-0 top-[22svh] grid justify-items-center gap-3 lg:inset-y-0 lg:right-0 lg:left-1/2 lg:content-center">
-            {status === 'loading' ? (<>
-              <HeartPulse className="gp-beat size-16 text-red" />
-              <p role="status" className="text-xs font-bold tracking-[0.3em] text-beige uppercase">Loading the heart</p>
-            </>) : <Image src="/logo/mark.png" alt="Guardian Pulse" width={220} height={220} className="rounded-full" />}
-          </div>
-        )}
+        {/* a picture of the heart while the 3D one loads, and in its place where 3D graphics are unavailable.
+            It keeps to the space the text leaves free: above it on upright screens, beside it on wide ones. */}
+        <div className={cn('pointer-events-none absolute top-[4.75rem] left-1/2 aspect-[497/675] h-[max(8rem,calc(38svh-5.25rem))] -translate-x-1/2 transition-[left,top,height,opacity] duration-700',
+          chapter < N - 1 && cn('lg:top-1/2 lg:h-[min(70svh,52vw)] lg:-translate-y-1/2 landscape:max-lg:top-[56%] landscape:max-lg:h-[68svh] landscape:max-lg:-translate-y-1/2',
+            chapter % 2 ? 'lg:left-[27%] landscape:max-lg:left-[22%]' : 'lg:left-[73%] landscape:max-lg:left-[78%]'),
+          chapter === N - 1 && 'lg:h-[46svh]', status === 'ready' ? 'opacity-0' : 'opacity-100')}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- must show at once, without an image pipeline */}
+          <img src="/models/heart-still.webp" alt={status === 'unsupported' ? 'Human heart' : ''} width={497} height={675} fetchPriority="high"
+            className="gp-heart size-full object-contain drop-shadow-[0_30px_40px_rgba(0,0,0,0.35)]" style={{ animationDuration: `${(60 / (chapter === 2 ? rate : 68)).toFixed(2)}s` }} />
+        </div>
         <nav aria-label="Story sections" className={cn('absolute top-1/2 right-4 z-10 hidden -translate-y-1/2 flex-col items-end gap-1 transition-colors lg:flex', dark ? 'text-card' : 'text-ink')}>
           {CHAPTERS.map((c, i) => (
             <button key={c.id} type="button" onClick={() => goTo(c.id)} aria-current={chapter === i ? 'step' : undefined} aria-label={c.name} className="group flex h-9 cursor-pointer items-center gap-2.5">
@@ -232,13 +238,12 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
             </button>
           ))}
         </nav>
-        <p className={cn('absolute bottom-2 left-3 text-[10px] opacity-50', dark ? 'text-card' : 'text-ink')}>Heart model: HuBMAP, CC BY 4.0 (vessels added)</p>
       </div>
 
       <div className="pointer-events-none relative z-10 -mt-[100svh]">
         {/* welcome */}
         <Chapter id="welcome" width="max-w-[660px]" className="!pt-[40svh] pb-[5svh] landscape:max-lg:!pt-20 lg:items-center lg:!pt-24 lg:pb-0">
-          <div className="text-card">
+          <div ref={opening} className="text-card">
             <p className="text-xs font-bold tracking-[0.28em] text-mint uppercase">Heart monitoring for patients and care teams</p>
             <h1 className="mt-3 text-[clamp(2.4rem,min(4.9vw,8.6svh),4.6rem)] leading-[1] font-extrabold">Your heart is talking. <span className="text-beige">Guardian Pulse listens.</span></h1>
             <p className="mt-4 max-w-md text-base leading-relaxed text-beige/90 sm:text-lg">It follows your rhythm and vital signs, tells your care team when something is wrong, and brings help with one tap.</p>

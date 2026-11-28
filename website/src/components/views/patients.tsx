@@ -13,18 +13,19 @@ import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { usePatients } from '@/lib/data'
-import { byOrder, isActiveNow, type Order } from '@/lib/order'
+import { byOrder, type Order } from '@/lib/order'
+import { isCurrent } from '@/lib/vitals'
 
 type Filter = 'all' | 'active' | 'help' | 'on' | 'off'
 
 export default function Patients() {
   const { base, openPatient, openSearch } = useStaff()
   const { data: patients, error } = usePatients()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>('active')
   const [order, setOrder] = useState<Order>('active')
   const now = useNow()
   const match: Record<Filter, (p: NonNullable<typeof patients>[number]) => boolean> = {
-    all: () => true, active: (p) => isActiveNow(p, now), help: (p) => p.needs_support, on: (p) => p.monitor_enabled, off: (p) => !p.monitor_enabled,
+    all: () => true, active: (p) => isCurrent(p, now), help: (p) => p.needs_support, on: (p) => p.monitor_enabled, off: (p) => !p.monitor_enabled,
   }
   const shown = patients?.filter(match[filter]).sort(byOrder<NonNullable<typeof patients>[number]>(order, now, (p) => p, (p) => (p.needs_support ? 0 : 1))) ?? []
   const count = (f: Filter) => patients?.filter(match[f]).length
@@ -36,14 +37,14 @@ export default function Patients() {
         <SortSelect value={order} onChange={setOrder} />
       </div>
       <Segment wrap label="Filter patients" value={filter} onChange={setFilter} options={[
-        { id: 'all', label: 'All', count: count('all') }, { id: 'active', label: 'Active', count: count('active') }, { id: 'help', label: 'Needs help', count: count('help') },
+        { id: 'active', label: 'Last 3 h', count: count('active') }, { id: 'all', label: 'All', count: count('all') }, { id: 'help', label: 'Needs help', count: count('help') },
         { id: 'on', label: 'Monitoring', count: count('on') }, { id: 'off', label: 'Off', count: count('off') },
       ]} />
     </div>
     {error && <Problem message={error} />}
     {base === '/doctor' && <Card><InvitePatients /></Card>}
     {!patients ? <Loading /> : shown.length === 0 ? (
-      <div className="glass"><Empty icon={Users} title="No patients here" text={base === '/doctor' && !patients.length ? 'Invite a patient above, or ask them to choose you in their panel.' : 'Try a different filter.'} /></div>
+      <div className="glass"><Empty icon={Users} title="No patients here" text={base === '/doctor' && !patients.length ? 'Invite a patient above, or ask them to choose you in their panel.' : filter === 'active' ? 'No one has signed in during the last 3 hours. Choose All to see everyone.' : 'Try a different filter.'} /></div>
     ) : (
       <ul className="space-y-2.5">
         {shown.map((p, i) => {

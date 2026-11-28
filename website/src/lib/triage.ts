@@ -110,6 +110,9 @@ export function forecast(readings: { recorded_at: string; bpm: number }[], low: 
   const left = (limit - fitted) / slope
   const pace = `${trend === 'rising' ? 'Rising' : 'Falling'} about ${Math.max(1, Math.round(Math.abs(slope)))} a minute`
   if (left <= 0) return { trend, minutesToLimit: 0, text: `${pace} and already past the limit of ${limit}` }
+  // outside the other limit and heading back
+  if (slope < 0 && fitted > high) return { trend, minutesToLimit: 0, text: `${pace}, still above the limit of ${high}` }
+  if (slope > 0 && fitted < low) return { trend, minutesToLimit: 0, text: `${pace}, still below the limit of ${low}` }
   if (left > 60) return { trend, minutesToLimit: null, text: `${pace}, still well inside the limits` }
   const minutes = Math.ceil(left)
   return { trend, minutesToLimit: minutes, text: `${pace}; could pass ${limit} in about ${minutes} min if it continues` }

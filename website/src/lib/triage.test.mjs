@@ -57,6 +57,12 @@ test('a steady climb is projected to the limit', () => {
   assert.match(f.text, /130/)
 })
 
+test('a rate outside a limit but coming back is not projected to the other one', () => {
+  const f = forecast(series(160, -2), 50, 130, now)
+  assert.deepEqual([f.trend, f.minutesToLimit], ['falling', 0])
+  assert.match(f.text, /still above the limit of 130/)
+})
+
 test('flat, noisy or old readings promise nothing', () => {
   assert.equal(forecast(series(72, 0), 50, 130, now).trend, 'steady')
   assert.equal(forecast(series(80, 0.8, 10, now, 14), 50, 130, now).minutesToLimit, null)

@@ -3,7 +3,7 @@
 // Support chat shared by the patient and care-team panels: messages appear at once, show whether they
 // were seen, and the care team gets the patient's risk, ready replies and an AI draft to edit.
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, CheckCheck, Clock, ImagePlus, MapPin, MessageSquare, Phone, Plus, RotateCw, Send, Siren, Sparkles, Square } from 'lucide-react'
+import { Check, CheckCheck, Clock, ImagePlus, MapPin, MessageSquare, Phone, Plus, PenLine, RotateCw, Send, Siren, Square } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import ImageLightbox from '@/components/ImageLightbox'
@@ -69,6 +69,8 @@ export function Chat({ patientId, as, patient, className }: { patientId: string;
   const index = picked ?? latest
   const shown = sessions[index] ?? []
   const newest = messages?.at(-1)?.id ?? 0
+  const opened = useRef<number | null>(null)
+  if (messages && opened.current === null) opened.current = newest
 
   // a sent message leaves the waiting list once the database returns it
   const claimed = new Set<number>()
@@ -204,7 +206,7 @@ export function Chat({ patientId, as, patient, className }: { patientId: string;
             const urgent = as === 'support' && m?.sender === 'patient' && urgentWords(m.body)
             return (
               <Fragment key={waitingRow ? waitingRow.key : m!.id}>{divider}
-                <motion.div initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: waitingRow && !waitingRow.failed ? 0.75 : 1, y: 0, scale: 1 }} transition={{ duration: 0.22 }}
+                <motion.div initial={!m || m.id > (opened.current ?? 0) ? { opacity: 0, y: 10, scale: 0.98 } : false} animate={{ opacity: waitingRow && !waitingRow.failed ? 0.75 : 1, y: 0, scale: 1 }} transition={{ duration: 0.22 }}
                   className={cn('flex flex-col', mine ? 'items-end' : 'items-start', first && 'mt-1.5')}>
                   {first && !mine && <span className="mb-0.5 px-1 text-[10.5px] font-semibold text-muted-foreground">{m!.sender === 'patient' ? (patient?.name ?? 'Patient') : m!.sender === 'ai' ? 'Assistant' : 'Care team'}</span>}
                   <div className={cn('max-w-[84%] rounded-2xl px-3.5 py-2 text-sm break-words [overflow-wrap:anywhere]', mine ? 'green-card' : 'bg-card shadow-[0_0_0_1px_rgba(23,18,13,0.08)]',
@@ -254,7 +256,7 @@ export function Chat({ patientId, as, patient, className }: { patientId: string;
             {as === 'support' && (
               <button type="button" onClick={drafting ? () => drafting.abort() : draftWithAI}
                 className="ink-card flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-bold">
-                {drafting ? <><Square className="size-3" />Stop</> : <><Sparkles className="size-3.5 text-mint" />Draft with AI</>}
+                {drafting ? <><Square className="size-3" />Stop</> : <><PenLine className="size-3.5 text-mint" />Draft a reply</>}
               </button>
             )}
             {!draft && !drafting && ideas.map((idea) => (

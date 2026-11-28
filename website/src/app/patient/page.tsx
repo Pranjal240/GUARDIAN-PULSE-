@@ -3,15 +3,15 @@
 import { UserButton } from '@clerk/nextjs'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, Check, Cpu, Droplets, Gauge as GaugeIcon, HeartPulse, LifeBuoy, MessageSquare, Phone, Pill, PowerOff, Save, Shield, Siren, Stethoscope, UserRound, Wind, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Activity, AudioLines, Check, Cpu, Droplets, Gauge as GaugeIcon, HeartPulse, LifeBuoy, MessageSquare, Phone, Pill, PowerOff, Save, Shield, Siren, Stethoscope, UserRound, Wind, X } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { CareTeam, Contacts, Devices } from '@/components/care'
 import { EmergencyCenter, ReadyCheck, shareLocation } from '@/components/emergency'
 import { Chat } from '@/components/chat'
 import PanelSwitch from '@/components/panel-switch'
 import MobileNav from '@/components/mobile-nav'
-import GuardianAI, { AssistantButton } from '@/components/ai/launcher'
+import GuardianAI, { AssistantButton, openAssistant } from '@/components/ai/launcher'
 import ProfilePhoto from '@/components/profile-photo'
 import SetupScreen from '@/components/setup-help'
 import { EcgTrace } from '@/components/ecg-trace'
@@ -55,6 +55,11 @@ function Panel({ me }: { me: Patient }) {
   // a connected ECG monitor decides the heart rate shown here; undefined means none is connected
   const [measured, setMeasured] = useState<number | null | undefined>(undefined)
   const monitor = measured !== undefined
+  const [since, setSince] = useState(0) // when this connection began
+  const onReading = useCallback((v: number | null | undefined) => {
+    setMeasured(v)
+    setSince((s) => (v === undefined ? 0 : s || Date.now()))
+  }, [])
   const bpm = monitor ? measured : vitals?.bpm ?? null
   const tone = bpmTone(bpm, me)
   const status = bpm ? { normal: 'Normal', warning: 'Elevated', critical: 'Critical' }[bpmStatus(bpm, me)] : monitor ? 'Reading signal' : FEED[state].label
@@ -89,7 +94,7 @@ function Panel({ me }: { me: Patient }) {
       <div className="pointer-events-none fixed inset-0 -z-10"><PerspectiveGrid className="h-full" gridSize={34} /><div className="aurora absolute inset-0" /></div>
 
       <header className="sticky top-0 z-30 px-3 pt-3 max-sm:px-0 max-sm:pt-0">
-        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full ![background:rgba(251,245,234,0.8)] backdrop-blur-xl backdrop-saturate-150 py-2 pr-3 pl-2 max-sm:!rounded-t-none max-sm:!rounded-b-[28px] max-sm:pl-3">
+        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full py-2 pr-3 pl-2 max-sm:!rounded-t-none max-sm:!rounded-b-[28px] max-sm:pl-3">
           <span className="grid size-10 place-items-center overflow-hidden rounded-full bg-[#f4eee2]"><Image src="/logo/mark.png" alt="Guardian Pulse" width={38} height={38} /></span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-display font-extrabold">Guardian <span className="text-green">Pulse</span></p>
@@ -97,7 +102,7 @@ function Panel({ me }: { me: Patient }) {
           </div>
           <span className="hidden shrink-0 md:block"><Badge tone={FEED[state].tone} live={state === 'live' || state === 'calculating'}>{state === 'live' ? 'Monitoring' : state === 'off' ? 'Monitoring paused' : FEED[state].label}</Badge></span>
           <span className="hidden shrink-0 sm:block"><PanelSwitch role={me.role} current="patient" /></span>
-          <AssistantButton className="!size-11 lg:hidden" />
+          <AssistantButton className="!size-11" />
           <span className="flex size-10 shrink-0 items-center justify-center"><UserButton /></span>
         </div>
       </header>
@@ -111,8 +116,8 @@ function Panel({ me }: { me: Patient }) {
               <div className="glass flex flex-wrap items-center gap-3 !border-red/40 p-4">
                 <span className="grid size-11 place-items-center rounded-2xl bg-red/15 text-red"><PowerOff className="size-5" /></span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-red">{state === 'off' ? 'Medical kit not connected' : 'No signal from your medical kit'}</p>
-                  <p className="text-xs text-muted">Heart and vital readings are unavailable right now. SOS and support still work.</p>
+                  <p className="font-semibold text-red">{state === 'off' ? 'Monitoring has not started' : 'No signal from your medical kit'}</p>
+                  <p className="text-xs text-muted">{state === 'off' ? 'Connect your ECG monitor, or wait for your doctor or admin to switch monitoring on. SOS and support still work.' : 'Heart and vital readings are unavailable right now. SOS and support still work.'}</p>
                 </div>
                 <LiquidButton size="sm" onClick={() => ask('support_request')}><LifeBuoy className="size-4" />Get support</LiquidButton>
               </div>
@@ -144,12 +149,12 @@ function Panel({ me }: { me: Patient }) {
             <Head title="Heart rhythm" sub={monitor ? 'Measured by your ECG monitor' : 'Moving strip drawn from your current heart rate'}>
               <Badge tone={monitor ? 'green' : FEED[state].tone} live={monitor || state === 'live'}>{monitor ? 'ECG monitor' : FEED[state].label}</Badge>
             </Head>
-            <LiveSweepECG sync onReading={setMeasured} fallback={<EcgTrace dark state={state} bpm={bpm} className="!h-40" />} />
+            <LiveSweepECG sync onReading={onReading} fallback={<EcgTrace dark state={state} bpm={bpm} measured={vitals?.source === 'device' ? me.id : undefined} className="!h-40" />} />
             <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Heart rate history</h3>
               <Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1 hour' }, { id: '24', label: '24 hours' }, { id: '168', label: '7 days' }]} />
             </div>
-            {readings ? <Trend points={liveTrendPoints(readings, vitals)} unit="bpm" label="Heart rate history" /> : <Loading />}
+            {readings ? <Trend points={liveTrendPoints(readings, vitals).filter((pt) => !monitor || Date.parse(pt.at) >= since)} unit="bpm" label="Heart rate history" /> : <Loading />}
           </Card>
           <Card delay={0.05}><Head title="Health analysis" sub="Current scores" /><Diagnostics vitals={vitals} /></Card>
         </div>
@@ -208,6 +213,7 @@ function Panel({ me }: { me: Patient }) {
         ]} />
 
       <GlassDock className="hidden lg:block" items={[
+        { title: 'Guardian AI', icon: AudioLines, onClick: () => openAssistant() },
         { title: 'Emergency SOS', icon: Siren, danger: true, onClick: () => ask('emergency_sos') },
         { title: 'Care team chat', icon: MessageSquare, onClick: () => go('chat') },
         { title: 'Vitals', icon: HeartPulse, onClick: () => go('vitals') },

@@ -13,22 +13,22 @@ import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { usePatients } from '@/lib/data'
-import { byOrder, isActiveNow, type Order } from '@/lib/order'
-import { bpmStatus } from '@/lib/vitals'
+import { byOrder, type Order } from '@/lib/order'
+import { bpmStatus, isCurrent } from '@/lib/vitals'
 
 type Filter = 'all' | 'active' | 'live' | 'critical' | 'warning' | 'normal'
 
 export default function HeartMonitor() {
   const { openPatient, openSearch } = useStaff()
   const { data: patients, error } = usePatients()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>('active')
   const [order, setOrder] = useState<Order>('active')
   const now = useNow()
   const cards = (patients ?? []).map((p) => {
     const feed = readFeed(p, now)
     return { p, ...feed, status: feed.vitals?.bpm ? bpmStatus(feed.vitals.bpm, p) : null }
   })
-  const passes = (c: (typeof cards)[number], f: Filter) => f === 'all' || (f === 'active' ? isActiveNow(c.p, now) : f === 'live' ? c.state === 'live' : c.status === f)
+  const passes = (c: (typeof cards)[number], f: Filter) => f === 'all' || (f === 'active' ? c.state !== 'off' || isCurrent(c.p, now) : f === 'live' ? c.state === 'live' : c.status === f)
   const rank = { critical: 0, warning: 1, normal: 2 }
   // within "active first", the most urgent reading leads its group
   const shown = cards.filter((c) => passes(c, filter)).sort(byOrder<(typeof cards)[number]>(order, now, (c) => c.p, (c) => (c.status ? rank[c.status] : 3)))
@@ -40,12 +40,12 @@ export default function HeartMonitor() {
         <SearchField placeholder="Search patients" onOpen={() => openSearch()} className="min-w-0 max-w-sm flex-1" />
         <SortSelect value={order} onChange={setOrder} />
       </div>
-      <Segment wrap label="Filter by status" value={filter} onChange={setFilter} options={(['all', 'active', 'live', 'critical', 'warning', 'normal'] as const).map((id) => ({
+      <Segment wrap label="Filter by status" value={filter} onChange={setFilter} options={(['active', 'all', 'live', 'critical', 'warning', 'normal'] as const).map((id) => ({
         id, label: { all: 'All', active: 'Active', live: 'Live', critical: 'Critical', warning: 'Elevated', normal: 'Normal' }[id], count: cards.filter((c) => passes(c, id)).length,
       }))} />
     </div>
     {error && <Problem message={error} />}
-    {!patients ? <Loading /> : shown.length === 0 ? <div className="glass"><Empty icon={Activity} title="Nothing to show" text="No patient matches this filter." /></div> : (
+    {!patients ? <Loading /> : shown.length === 0 ? <div className="glass"><Empty icon={Activity} title="Nothing to show" text={filter === 'active' ? 'No monitor is on and no one has signed in during the last 3 hours. Choose All to see everyone.' : 'No patient matches this filter.'} /></div> : (
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {shown.map(({ p, state, vitals, status }, i) => (
           <motion.article key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.03 }}
@@ -56,7 +56,7 @@ export default function HeartMonitor() {
               <button type="button" className="min-w-0 flex-1 cursor-pointer text-left"><b className="block truncate">{p.name}</b><span className="block truncate text-xs text-muted">{p.email ?? 'No email'}</span></button>
               <MonitorSwitch patient={p} />
             </div>
-            <EcgTrace state={state} bpm={vitals?.bpm} className="mt-3" />
+            <EcgTrace state={state} bpm={vitals?.bpm} measured={vitals?.source === 'device' ? p.id : undefined} className="mt-3" />
             <div className="mt-3 flex items-end justify-between">
               <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><RollingNumber value={vitals?.bpm ?? null} fallback="Off" className="!text-current" /><small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
               <div className="text-right text-xs text-muted"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>

@@ -90,7 +90,7 @@ export default function Landing() {
             </div>
             <p className="mt-8 text-xs text-beige">Guardian Pulse is not a diagnostic device. In a medical emergency call your local emergency number (112 in India).</p>
           </motion.div>
-          <p className="py-6 text-center text-xs text-muted">© {new Date().getFullYear()} Guardian Pulse</p>
+          <p className="py-6 text-center text-xs text-muted">© {new Date().getFullYear()} Guardian Pulse · Heart model: <a className="underline underline-offset-2" href="https://github.com/hubmapconsortium/ccf-releases" target="_blank" rel="noreferrer">HuBMAP</a>, CC BY 4.0 (vessels added)</p>
         </footer>
       </div>
 

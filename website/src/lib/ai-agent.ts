@@ -2,7 +2,7 @@
 // Server only: the key travels in a header and never reaches the browser.
 
 /** Tried in order; the next is used when one is busy or slow to start. */
-export const MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
+export const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash']
 const ROUNDS = 6
 
 export interface Part {

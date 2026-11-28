@@ -108,10 +108,11 @@ export function VitalGrid({ vitals, state, className }: { vitals: Vitals | null;
 export function Diagnostics({ vitals }: { vitals: Vitals | null }) {
   if (!vitals) return <p className="well p-4 text-sm text-muted">Analysis appears while the monitor is live.</p>
   return (
-    <Meters rows={DIAGNOSTICS.map((d) => {
-      const n = Number(d.read(vitals) ?? 0)
-      const [tone, word] = d.judge(n)
-      return { label: d.label, value: n, tone, note: word }
+    <Meters rows={DIAGNOSTICS.flatMap((d) => {
+      const raw = d.read(vitals)
+      if (raw == null) return [] // not measured: an ECG monitor supplies no rhythm score
+      const [tone, word] = d.judge(Number(raw))
+      return [{ label: d.label, value: Number(raw), tone, note: word }]
     })} />
   )
 }

@@ -11,6 +11,7 @@ import { Badge, Card, Head } from '@/components/ui/glass'
 import { useNow } from '@/components/vitals'
 import { cn } from '@/lib/cn'
 import { useAlerts, useAudit, useInbox, usePatients } from '@/lib/data'
+import { focusIds } from '@/lib/vitals'
 
 const TINT = { green: 'green-card', red: 'red-card', beige: 'beige-card', dim: 'ink-card', ink: 'ink-card' }
 
@@ -22,9 +23,10 @@ export default function ActivityFeed({ limit = 8, className }: { limit?: number;
   const { data: patients } = usePatients()
   const { data: audit } = useAudit()
   const name = (id: string) => patients?.find((p) => p.id === id)?.name ?? 'A patient'
+  const watched = focusIds(patients ?? [], alerts ?? [], now)
 
   const items = [
-    ...(alerts?.slice(0, 40) ?? []).flatMap((a) => {
+    ...(alerts?.filter((a) => watched.has(a.patient_id)).slice(0, 40) ?? []).flatMap((a) => {
       const meta = ALERT[a.type] ?? ALERT.general
       const who = a.patient?.name ?? name(a.patient_id)
       return [
@@ -32,7 +34,7 @@ export default function ActivityFeed({ limit = 8, className }: { limit?: number;
         ...(a.resolved_at ? [{ key: `s${a.id}`, at: a.resolved_at, icon: Check, tone: 'green' as const, who, what: `${meta.label} marked safe`, id: a.patient_id }] : []),
       ]
     }),
-    ...[...(inbox ?? [])].map(([id, m]) => ({ key: `m${id}${m.at}`, at: m.at, icon: MessageSquare, tone: 'beige' as const, who: name(id), what: m.body.replace(/\s*[—–]\s*/g, '. '), id })),
+    ...[...(inbox ?? [])].filter(([id]) => watched.has(id)).map(([id, m]) => ({ key: `m${id}${m.at}`, at: m.at, icon: MessageSquare, tone: 'beige' as const, who: name(id), what: m.body.replace(/\s*[—–]\s*/g, '. '), id })),
     // only administrators receive these rows
     ...(audit?.slice(0, 20) ?? []).filter((e) => e.action !== 'alert_resolved').map((e) => ({
       key: `a${e.id}`, at: e.created_at, icon: ScrollText, tone: 'ink' as const, who: e.target_user_name ?? e.performed_by_name ?? 'System', what: (e.details ?? e.action).replace(/\s*[—–]\s*/g, '. '), id: null as string | null,

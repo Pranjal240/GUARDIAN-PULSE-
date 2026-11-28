@@ -22,7 +22,7 @@ export function ago(iso: string | null | undefined, now = Date.now()) {
 
 export function MonitorSwitch({ patient }: { patient: Patient }) {
   const { me } = useStaff()
-  if (me.role !== 'admin') return null
+  if (me.role !== 'admin' && me.role !== 'doctor') return null
   return <Switch on={patient.monitor_enabled} label={`Monitoring for ${patient.name}: ${patient.monitor_enabled ? 'on' : 'off'}`}
     onChange={(on) => actions.setMonitor(patient.id, on, patient.name)} />
 }

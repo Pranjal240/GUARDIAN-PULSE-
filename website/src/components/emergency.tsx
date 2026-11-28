@@ -11,8 +11,9 @@ import { CameraBroadcast } from '@/components/camera'
 import { Badge } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { actions, useAlerts, useTold, type Alert, type Patient, type Told } from '@/lib/data'
+import { URGENT } from '@/lib/vitals'
 
-export const URGENT = ['emergency_sos', 'cardiac', 'seizure']
+export { URGENT }
 /** The alarm that is still open and recent enough to act on. */
 export const openEmergency = (alerts: Alert[] | undefined, now = Date.now()) =>
   alerts?.find((a) => a.status === 'active' && URGENT.includes(a.type) && now - Date.parse(a.created_at) < 6 * 3_600_000)

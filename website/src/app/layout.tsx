@@ -42,7 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`} suppressHydrationWarning>
         <body suppressHydrationWarning>
           {children}
-          <Toaster position="top-center" toastOptions={{
+          <Toaster position="top-center" containerStyle={{ top: 84 }} toastOptions={{
             style: { background: '#15110d', color: '#f5ecdc', borderRadius: 999, boxShadow: '0 18px 40px -16px rgba(20,12,5,0.6)' },
             success: { iconTheme: { primary: '#5fd697', secondary: '#15110d' } },
             error: { iconTheme: { primary: '#ff6a60', secondary: '#15110d' } },

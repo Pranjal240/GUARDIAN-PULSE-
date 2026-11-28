@@ -7,6 +7,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import type { Role, StaffRole } from './roles'
+import { isPatient } from './vitals'
+import { closeAlert } from './close-alert'
 
 // ─── rows ──────────────────────────────────────────────────────────────────
 export interface Profile {
@@ -22,6 +24,8 @@ export interface Vitals {
   body_temp: number | null; resp_rate: number | null; bp_sys: number | null; bp_dia: number | null
   heart_rhythm: number | null; tremor_score: number | null; seizure_risk: number | null
   gait_stability: number | null; panic_score: number | null; updated_at: string
+  /** "device": the heart figures are measured by the patient's own monitor or kit */
+  source: 'device' | 'generated'
 }
 export type Patient = Profile & { vitals: Vitals | null }
 export interface Reading {
@@ -178,7 +182,7 @@ export function usePeople() {
 
 export function usePatients() {
   const { data, ...rest } = usePeople()
-  return { ...rest, data: data?.filter((p) => p.role === 'patient' || p.role === 'pending') }
+  return { ...rest, data: data?.filter(isPatient) }
 }
 
 export function useAlerts(patientId?: string) {
@@ -195,6 +199,13 @@ export function useReadings(patientId: string | undefined, hours: number) {
     const rows = must<Reading[] | null>(await db.rpc('patient_sampled_readings', { p_patient: patientId!, p_hours: hours }))
     return rows ?? []
   }, [own('ecg_readings', patientId ?? '')])
+}
+
+/** The newest reading from a patient's connected ECG monitor, with the last seconds of its trace. */
+export function useMonitorWave(patientId: string | undefined) {
+  return useLive(patientId ? `wave:${patientId}` : null, async (db) => must<{ recorded_at: string; motion: { wave?: number[] } } | null>(
+    await db.from('ecg_readings').select('recorded_at, motion').eq('patient_id', patientId!).eq('motion->>monitor', 'ecg')
+      .order('recorded_at', { ascending: false }).limit(1).maybeSingle()), [own('ecg_readings', patientId ?? '')])
 }
 
 export function useCohortReadings(patientIds: string[], hours: number) {
@@ -285,12 +296,41 @@ export async function act(work: () => PromiseLike<{ error: { message: string } |
 }
 
 const myId = () => clerk()?.user?.id ?? ''
+async function switchMonitor(patientId: string, on: boolean) {
+  const res = await fetch('/api/monitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientId, on }) })
+  return { error: res.ok ? null : { message: ((await res.json().catch(() => null))?.error as string | undefined) ?? 'Could not change the monitor' } }
+}
 export const actions = {
   setMonitor: (id: string, on: boolean, name: string) =>
-    act(() => supabase().rpc('set_monitor', { p_patient: id, p_enabled: on }), `Monitoring ${on ? 'on' : 'off'} · ${name}`),
+    act(() => switchMonitor(id, on), `Monitoring ${on ? 'on' : 'off'} · ${name}`),
   setAllMonitors: (on: boolean) =>
-    act(() => supabase().rpc('set_all_monitors', { p_enabled: on }), `Monitoring ${on ? 'on' : 'off'} for all patients`),
-  resolveAlert: (id: string) => act(() => supabase().rpc('resolve_alert', { p_alert: id }), 'Marked safe'),
+    act(async () => {
+      const db = supabase()
+      const all = await db.rpc('set_all_monitors', { p_enabled: on })
+      if (all.error || on) return all
+      // the database switch covers patient accounts only, so monitored staff are switched off here
+      const staff = await db.from('profiles').select('id').neq('role', 'patient').eq('monitor_enabled', true)
+      if (staff.error) return staff
+      const done = await Promise.all(staff.data.map((p) => switchMonitor(p.id, false)))
+      return done.find((r) => r.error) ?? all
+    }, `Monitoring ${on ? 'on' : 'off'} for all patients`),
+  resolveAlert: (id: string) => act(() => closeAlert(supabase(), id), 'Marked safe'),
+  /** closes the given support requests and alerts in one go */
+  markSafe: async (alertIds: string[], supportIds: string[]) => {
+    const calls = [
+      ...supportIds.map((id) => () => supabase().rpc('end_support', { p_patient: id })),
+      ...alertIds.map((id) => () => supabase().rpc('resolve_alert', { p_alert: id })),
+    ]
+    let failed = 0
+    // a few at a time, so a long list does not flood the database
+    for (let i = 0; i < calls.length; i += 5) {
+      const done = await Promise.all(calls.slice(i, i + 5).map(async (call) => (await call()).error))
+      failed += done.filter(Boolean).length
+    }
+    if (failed) toast.error(`${failed} could not be closed. Try again.`)
+    else toast.success('Marked safe')
+    return !failed
+  },
   endSupport: (id: string) => act(() => supabase().rpc('end_support', { p_patient: id }), 'Support session resolved'),
   requestHelp: (kind: 'support_request' | 'emergency_sos') => act(() => supabase().rpc('create_help_request', { p_kind: kind })),
   cancelMyAlert: (id: string) => act(() => supabase().rpc('cancel_my_alert', { p_alert: id }), 'Marked safe'),

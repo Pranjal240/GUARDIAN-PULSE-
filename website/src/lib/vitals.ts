@@ -24,6 +24,22 @@ export function isSessionActive(
   return recentPatientSession || adminTurnedOnAfter
 }
 
+/** Signed in and using the app within the last three hours. */
+export const isCurrent = (p: { last_active?: string | null }, now = Date.now()) => Boolean(p.last_active) && now - Date.parse(p.last_active!) <= ACTIVE_SESSION_MS
+
+/** Alarms that open the emergency steps and are shown however long ago the person signed in. */
+export const URGENT = ['emergency_sos', 'cardiac', 'seizure']
+
+/** Patients, plus staff who are being monitored or are asking for help themselves. */
+export const isPatient = (p: { role: string; monitor_enabled?: boolean; needs_support?: boolean }) =>
+  p.role === 'patient' || p.role === 'pending' || Boolean(p.monitor_enabled || p.needs_support)
+
+/** Who the care team watches: current users, and anyone with an open urgent alarm. */
+export function focusIds(patients: { id: string; last_active?: string | null }[], alerts: { patient_id: string; type: string; status: string }[], now = Date.now()) {
+  const alarmed = new Set(alerts.filter((a) => a.status === 'active' && URGENT.includes(a.type)).map((a) => a.patient_id))
+  return new Set(patients.filter((p) => isCurrent(p, now) || alarmed.has(p.id)).map((p) => p.id))
+}
+
 export function feedState(
   p: { monitor_enabled: boolean; monitor_enabled_at?: string | null; last_active?: string | null },
   vitals?: { updated_at: string } | null,

@@ -96,7 +96,7 @@ function Live({ patient, now }: { patient: Patient; now: number }) {
     <Outlook patient={patient} now={now} />
     <div className="grid gap-4 sm:grid-cols-[260px_minmax(0,1fr)]">
       <div className="well grid place-items-center p-3"><Gauge value={bpm} min={40} max={160} unit="bpm" caption="Heart rate" tone={bpmTone(bpm, patient)} /></div>
-      <div className="flex flex-col justify-center gap-2"><EcgTrace state={state} bpm={bpm} className="h-36" />
+      <div className="flex flex-col justify-center gap-2"><EcgTrace state={state} bpm={bpm} measured={vitals?.source === 'device' ? patient.id : undefined} className="h-36" />
         <p className="text-xs text-muted">Mode: <span className="text-ink capitalize">{patient.mode}</span> · Critical below {patient.bpm_low} or above {patient.bpm_high} bpm</p></div>
     </div>
     <VitalGrid vitals={vitals} state={state} />

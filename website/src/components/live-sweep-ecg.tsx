@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Badge, Segment, type Tone } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { cn } from '@/lib/cn'
-import { ECG_SEND_MS, postedBpm } from '@/lib/ecg-live'
+import { ECG_RELEASE_MS, ECG_SEND_MS, WAVE_POINTS, packetSamples, postedBpm } from '@/lib/ecg-live'
 import { ECGProcessor } from '@/lib/ecg-core/processor'
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'https://guardian-pulse-production.up.railway.app'
@@ -18,7 +18,14 @@ const BACKEND_WS = process.env.NEXT_PUBLIC_BACKEND_WS || 'wss://guardian-pulse-p
 const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b'
 const DATA = 'beb5483e-36e1-4688-b7f5-ea07361b26a8'
 const CONTROL = '0000ff01-0000-1000-8000-00805f9b34fb'
-const SAMPLE_BYTES = 7
+// Nordic UART, used by other ESP32 firmware
+const UART = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
+const UART_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
+const UART_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const sendReport = (body: object, keepalive = false) =>
+  fetch('/api/ecg/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive })
 
 const SAMPLES = 2000 // 4 seconds at 500 Hz
 const GAP = 24       // blank samples ahead of the write head
@@ -64,6 +71,7 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Web Bluetooth has no bundled types
   const ble = useRef<any>(null)
   const socket = useRef<WebSocket | null>(null)
+  const link = useRef({ started: false, sentAt: 0 }) // what the server has been told about this connection
 
   const push = (value: number) => {
     trace.current[head.current] = value
@@ -83,8 +91,27 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
     beatTimer.current = setTimeout(() => setBeat(false), 200)
   }
 
+  // driven by the sensor's own data, so a background tab cannot stall it
+  const report = (good: boolean, rate: number | null) => {
+    if (!sync) return
+    const s = link.current, now = Date.now()
+    if (now - s.sentAt > ECG_RELEASE_MS) s.started = false // first data, or after a silence long enough to disconnect
+    if (now - s.sentAt < ECG_SEND_MS || (!s.started && !good)) return
+    s.sentAt = now
+    const sign = view.current.flip ? -1 : 1
+    const wave = Array.from({ length: WAVE_POINTS }, (_, i) => {
+      const v = sign * trace.current[(head.current + i * (SAMPLES / WAVE_POINTS)) % SAMPLES]
+      return Math.round(Math.max(-4, Math.min(4, v)) * 1000) / 1000
+    })
+    sendReport({ bpm: good ? postedBpm(rate) : null, start: !s.started, wave })
+      .then(async (res) => { if ((await res.json()).ok) s.started = true })
+      .catch(() => null) // the next report tries again
+  }
+
   const disconnect = useCallback(() => {
     attempt.current++
+    if (link.current.sentAt) sendReport({ end: true }, true).catch(() => null)
+    link.current = { started: false, sentAt: 0 }
     const device = ble.current, ws = socket.current
     ble.current = socket.current = null
     device?.gatt?.disconnect() // the sensor stops sampling when the link drops
@@ -93,6 +120,10 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
     setStatus('off'); setBpm(null); setBeat(false); setPaused(false)
   }, [])
   useEffect(() => disconnect, [disconnect])
+  useEffect(() => {
+    window.addEventListener('pagehide', disconnect) // closing the tab counts as disconnecting
+    return () => window.removeEventListener('pagehide', disconnect)
+  }, [disconnect])
 
   const begin = (name: string) => {
     disconnect()
@@ -112,24 +143,40 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
     if (!bluetooth) { setError('This browser has no Web Bluetooth. Use Chrome or Edge on a computer or Android phone.'); return }
     const id = begin('Bluetooth')
     try {
-      const device = await bluetooth.requestDevice({
-        filters: [{ namePrefix: 'NPG' }, { namePrefix: 'ESP32' }, { namePrefix: 'BioAmp' }], optionalServices: [SERVICE],
-      })
+      // every device is listed: ESP32 boards do not all advertise a recognisable name
+      const device = await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE, UART] })
       if (id !== attempt.current) return
       ble.current = device
-      device.addEventListener('gattserverdisconnected', () => { if (ble.current === device) fail(id, 'The Bluetooth connection was lost.') })
-      const service = await (await device.gatt.connect()).getPrimaryService(SERVICE)
-      const data = await service.getCharacteristic(DATA)
-      const control = await service.getCharacteristic(CONTROL)
+      let data, control
+      // Windows can need a moment, and more than one try, before the services appear
+      for (let tries = 1; ; tries++) {
+        try {
+          const server = await device.gatt.connect()
+          await pause(350)
+          try {
+            const service = await server.getPrimaryService(SERVICE)
+            data = await service.getCharacteristic(DATA)
+            control = await service.getCharacteristic(CONTROL)
+          } catch {
+            const service = await server.getPrimaryService(UART)
+            data = await service.getCharacteristic(UART_TX)
+            control = await service.getCharacteristic(UART_RX).catch(() => null)
+          }
+          break
+        } catch (e) {
+          device.gatt.disconnect()
+          if (tries === 3 || id !== attempt.current) throw e
+          await pause(tries * 600)
+        }
+      }
       if (id !== attempt.current) { device.gatt.disconnect(); return }
+      device.addEventListener('gattserverdisconnected', () => { if (ble.current === device) fail(id, 'The Bluetooth connection was lost.') })
       const processor = new ECGProcessor({ sampleRate: 500 })
       data.addEventListener('characteristicvaluechanged', (event: { target: { value: DataView } }) => {
         if (id !== attempt.current) return
-        const packet = event.target.value
         let last
-        // each sample: counter byte, then channel 0 as a big-endian 12 bit value
-        for (let at = 0; at + SAMPLE_BYTES <= packet.byteLength; at += SAMPLE_BYTES) {
-          last = processor.processSample(packet.getInt16(at + 1, false))
+        for (const raw of packetSamples(event.target.value)) {
+          last = processor.processSample(raw)
           push(last.filtered)
           if (last.isRPeak && last.signalGood) markBeat()
         }
@@ -137,9 +184,10 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
         lastData.current = Date.now()
         setStatus(last.signalGood ? 'live' : 'poor')
         setBpm(last.signalGood ? last.bpm : null)
+        report(last.signalGood, last.bpm)
       })
       await data.startNotifications()
-      await control.writeValue(new TextEncoder().encode('START'))
+      await control?.writeValue(new TextEncoder().encode('START')).catch(() => null) // some firmware streams unasked
       if (id === attempt.current) setSource(device.name || 'Bluetooth')
     } catch (e) {
       const err = e as Error
@@ -177,6 +225,7 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
         lastData.current = Date.now()
         setStatus(msg.signalGood ? 'live' : 'poor')
         setBpm(msg.signalGood ? msg.bpm : null)
+        report(Boolean(msg.signalGood), msg.bpm)
       }
       ws.onclose = () => fail(id, 'The Wi-Fi connection closed.')
     } catch (e) {
@@ -212,17 +261,6 @@ export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
 
   const reading = !connected ? undefined : status === 'live' ? bpm : null
   useEffect(() => { onReading?.(reading) }, [reading, onReading])
-
-  const latest = useRef(reading)
-  useEffect(() => { latest.current = reading }, [reading])
-  useEffect(() => {
-    if (!sync || !connected) return
-    const t = setInterval(() => {
-      const body = { bpm: latest.current }
-      if (postedBpm(body) !== null) fetch('/api/ecg/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
-    }, ECG_SEND_MS)
-    return () => clearInterval(t)
-  }, [sync, connected])
 
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {

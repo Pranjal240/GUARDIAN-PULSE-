@@ -379,3 +379,25 @@ test('longitudinal sampled readings RPCs enforce RLS for doctors, patients, and 
   assert.ok(adminCohort.some((r) => r.patient_id === 'ann') && adminCohort.some((r) => r.patient_id === 'bob'))
   await assert.rejects(as(null, `select cohort_variability_readings(2160)`), /permission denied/)
 })
+
+test('staff can trigger and stop manual ECG stream for assigned patients; patients cannot', async () => {
+  await root(`insert into doctor_assignments (doctor_id, patient_id) values ('doc', 'ann') on conflict do nothing`)
+  await assert.rejects(as('ann', `select set_ecg_stream('ann', true)`), /not allowed/)
+  await assert.rejects(as('doc', `select set_ecg_stream('bob', true)`), /not allowed/)
+
+  await as('doc', `select set_ecg_stream('ann', true)`)
+  assert.deepEqual(
+    await root(`select ecg_stream_enabled, monitor_enabled from profiles where id = 'ann'`),
+    [{ ecg_stream_enabled: true, monitor_enabled: true }],
+  )
+
+  await as('admin', `select set_ecg_stream('ann', false)`)
+  assert.equal((await one('ann', `select ecg_stream_enabled from profiles where id = 'ann'`)).ecg_stream_enabled, false)
+
+  await as('admin', `select set_ecg_stream('ann', true)`)
+  await as('admin', `select set_monitor('ann', false)`)
+  assert.deepEqual(
+    await root(`select ecg_stream_enabled, monitor_enabled from profiles where id = 'ann'`),
+    [{ ecg_stream_enabled: false, monitor_enabled: false }],
+  )
+})
