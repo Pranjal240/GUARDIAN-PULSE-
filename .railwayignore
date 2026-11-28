@@ -1,0 +1,9 @@
+website/
+app/
+datasheet/
+docs/
+raspberry-pi/
+logo/
+steps/
+node_modules/
+.git/
