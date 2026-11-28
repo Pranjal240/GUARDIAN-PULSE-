@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Guardian Pulse — ESP32-S3 Real-Time ECG Wi-Fi Streaming Firmware
- * 
+ *
  * Target: ESP32-S3 Dev Module (ESP32 Arduino core 3.x / 4.x)
  * Sensor: Upside Down Labs BioAmp EXG Pill / Heart BioAmp Candy
  * Protocol: Binary WebSockets over Wi-Fi (112-byte frames at 500 Hz, 10 fps)
- * Backend: Railway Node.js Server (wss://guardian-pulse-production.up.railway.app/ws/device)
+ * Backend: Railway Node.js Server
+ * (wss://guardian-pulse-production.up.railway.app/ws/device)
  *
  * Hardware Wiring:
  *   BioAmp VCC  -> ESP32 3V3
@@ -18,48 +19,51 @@
  */
 
 #include <Arduino.h>
+#include <WebSocketsClient.h>
 #include <WiFi.h>
 #include <WiFiMulti.h>
-#include <WebSocketsClient.h>
 #include <esp_random.h>
 
 // ----- Pin Configuration -----
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
-  // ESP32-S3: ADC1 channels are GPIO 1..10. GPIO 4 is ADC1_CH3 (works concurrently with Wi-Fi)
-  #define ECG_PIN 4
+// ESP32-S3: ADC1 channels are GPIO 1..10. GPIO 4 is ADC1_CH3 (works
+// concurrently with Wi-Fi)
+#define ECG_PIN 4
 #else
-  // Classic ESP32: GPIO 34 is ADC1_CH6
-  #define ECG_PIN 34
+// Classic ESP32: GPIO 34 is ADC1_CH6
+#define ECG_PIN 34
 #endif
 
 // ----- Sampling & Protocol Parameters -----
-#define SAMPLE_RATE 500             // 500 samples per second
-#define TIMER_FREQ 1000000UL        // 1 MHz timer base tick
-#define SAMPLES_PER_FRAME 50        // 50 samples per frame -> 10 frames per second (100 ms)
-#define HEADER_LEN 12               // 12-byte little endian header
+#define SAMPLE_RATE 500      // 500 samples per second
+#define TIMER_FREQ 1000000UL // 1 MHz timer base tick
+#define SAMPLES_PER_FRAME                                                      \
+  50                  // 50 samples per frame -> 10 frames per second (100 ms)
+#define HEADER_LEN 12 // 12-byte little endian header
 #define FRAME_LEN (HEADER_LEN + SAMPLES_PER_FRAME * 2) // 112 bytes
-#define RING_BUFFER_SIZE 5000       // 10-second ring buffer (10 KB SRAM)
+#define RING_BUFFER_SIZE 5000 // 10-second ring buffer (10 KB SRAM)
 #define BAUD_RATE 230400
 
 // ----- Provisioning Credentials -----
 // (Replace with values from `node scripts/provision-device.mjs`)
-const char* DEVICE_ID = "GP-PND08PYD";
-const char* DEVICE_SECRET = "138ccc72b95774d8aaecfae81c0217bb23258a34d661fd302eb1d607e4dbf8a3";
+const char *DEVICE_ID = "GP-PND08PYD";
+const char *DEVICE_SECRET =
+    "138ccc72b95774d8aaecfae81c0217bb23258a34d661fd302eb1d607e4dbf8a3";
 
 // ----- Wi-Fi Configuration -----
 // Add your local Wi-Fi networks here:
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
+const char *WIFI_SSID = "OnePlus";
+const char *WIFI_PASS = "123456780";
 
 // ----- Backend WebSocket Server -----
-const char* WS_HOST = "guardian-pulse-production.up.railway.app";
+const char *WS_HOST = "guardian-pulse-production.up.railway.app";
 const uint16_t WS_PORT = 443;
-const char* WS_PATH = "/ws/device";
+const char *WS_PATH = "/ws/device";
 
 // ----- Globals -----
 WebSocketsClient webSocket;
 WiFiMulti wifiMulti;
-hw_timer_t* sampleTimer = NULL;
+hw_timer_t *sampleTimer = NULL;
 portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
 
 // 10-second ring buffer for ADC samples
@@ -68,6 +72,7 @@ volatile size_t ringHead = 0;
 volatile size_t ringTail = 0;
 volatile uint32_t sampleCounter = 0;
 volatile uint32_t overflowCount = 0;
+volatile uint32_t pendingSamples = 0;
 volatile bool timerRunning = false;
 
 uint32_t bootId = 0;
@@ -76,58 +81,55 @@ bool isWsConnected = false;
 unsigned long lastStatsPrint = 0;
 uint32_t framesSent = 0;
 
-// Hardware Timer ISR (Runs every 2000 microseconds = 500 Hz)
+// Hardware Timer ISR — only increments counter (analogRead inside ISR is not safe on ESP32)
 void IRAM_ATTR onSampleTimer() {
   portENTER_CRITICAL_ISR(&timerMux);
-  
-  // Single-channel analogRead from BioAmp OUT pin
-  uint16_t rawAdc = (uint16_t)analogRead(ECG_PIN);
-  
-  size_t nextHead = (ringHead + 1) % RING_BUFFER_SIZE;
-  if (nextHead != ringTail) {
-    ringBuffer[ringHead] = rawAdc;
-    ringHead = nextHead;
-    sampleCounter++;
-  } else {
-    // Ring buffer overflow
-    overflowCount++;
-  }
-  
+  pendingSamples++;
   portEXIT_CRITICAL_ISR(&timerMux);
 }
 
+uint32_t takePendingSamples() {
+  portENTER_CRITICAL(&timerMux);
+  uint32_t n = pendingSamples;
+  pendingSamples = 0;
+  portEXIT_CRITICAL(&timerMux);
+  return n;
+}
+
 // WebSocket Event Handler
-void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
-  switch(type) {
-    case WStype_DISCONNECTED:
-      isWsConnected = false;
-      Serial.println("[WSS] Disconnected from server");
-      break;
-      
-    case WStype_CONNECTED:
-      isWsConnected = true;
-      Serial.println("[WSS] Connected to Guardian Pulse streaming endpoint!");
-      break;
-      
-    case WStype_TEXT:
-      Serial.printf("[WSS Message] %s\n", payload);
-      break;
-      
-    case WStype_ERROR:
-      Serial.printf("[WSS Error] length: %u\n", length);
-      break;
-      
-    default:
-      break;
+void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
+  switch (type) {
+  case WStype_DISCONNECTED:
+    isWsConnected = false;
+    Serial.println("[WSS] Disconnected from server");
+    break;
+
+  case WStype_CONNECTED:
+    isWsConnected = true;
+    Serial.println("[WSS] Connected to Guardian Pulse streaming endpoint!");
+    break;
+
+  case WStype_TEXT:
+    Serial.printf("[WSS Message] %s\n", payload);
+    break;
+
+  case WStype_ERROR:
+    Serial.printf("[WSS Error] length: %u\n", length);
+    break;
+
+  default:
+    break;
   }
 }
 
 void setupTimer() {
   sampleTimer = timerBegin(TIMER_FREQ);
   timerAttachInterrupt(sampleTimer, &onSampleTimer);
-  timerAlarm(sampleTimer, TIMER_FREQ / SAMPLE_RATE, true, 0); // 2000 us = 500 Hz
+  timerAlarm(sampleTimer, TIMER_FREQ / SAMPLE_RATE, true,
+             0); // 2000 us = 500 Hz
   timerRunning = true;
-  Serial.printf("[Timer] 500 Hz hardware timer running on pin GPIO %d\n", ECG_PIN);
+  Serial.printf("[Timer] 500 Hz hardware timer running on pin GPIO %d\n",
+                ECG_PIN);
 }
 
 void setup() {
@@ -137,7 +139,8 @@ void setup() {
   Serial.println("  🛡️ GUARDIAN PULSE — ESP32-S3 ECG WI-FI STREAMER");
   Serial.println("==================================================");
   Serial.printf("Device ID:   %s\n", DEVICE_ID);
-  Serial.printf("Sample Rate: %d Hz (12-bit ADC on GPIO %d)\n", SAMPLE_RATE, ECG_PIN);
+  Serial.printf("Sample Rate: %d Hz (12-bit ADC on GPIO %d)\n", SAMPLE_RATE,
+                ECG_PIN);
   Serial.println("==================================================");
 
   // 12-bit ADC resolution (0 to 4095)
@@ -155,13 +158,13 @@ void setup() {
     delay(500);
     Serial.print(".");
   }
-  Serial.printf("\n[Wi-Fi] Connected! IP: %s | RSSI: %d dBm\n", 
+  Serial.printf("\n[Wi-Fi] Connected! IP: %s | RSSI: %d dBm\n",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
   // Setup WebSocket Client with TLS (WSS) and authentication headers
   String customHeaders = "X-Device-Id: " + String(DEVICE_ID) + "\r\n" +
                          "Authorization: Bearer " + String(DEVICE_SECRET);
-                         
+
   webSocket.beginSSL(WS_HOST, WS_PORT, WS_PATH);
   webSocket.setExtraHeaders(customHeaders.c_str());
   webSocket.onEvent(webSocketEvent);
@@ -174,6 +177,24 @@ void setup() {
 
 void loop() {
   webSocket.loop();
+
+  // Drain pending samples counted by the hardware timer ISR
+  uint32_t due = takePendingSamples();
+  while (due > 0) {
+    uint16_t rawAdc = (uint16_t)analogRead(ECG_PIN);
+
+    portENTER_CRITICAL(&timerMux);
+    size_t nextHead = (ringHead + 1) % RING_BUFFER_SIZE;
+    if (nextHead != ringTail) {
+      ringBuffer[ringHead] = rawAdc;
+      ringHead = nextHead;
+      sampleCounter++;
+    } else {
+      overflowCount++;
+    }
+    portEXIT_CRITICAL(&timerMux);
+    due--;
+  }
 
   // Check if we have at least 50 samples in the ring buffer to send
   size_t availableSamples = 0;
@@ -188,7 +209,7 @@ void loop() {
   if (availableSamples >= SAMPLES_PER_FRAME && isWsConnected) {
     // 1. Pack 12-byte little-endian header
     uint32_t firstSampleIndex = 0;
-    
+
     portENTER_CRITICAL(&timerMux);
     firstSampleIndex = sampleCounter - availableSamples;
     portEXIT_CRITICAL(&timerMux);
@@ -231,7 +252,9 @@ void loop() {
   unsigned long now = millis();
   if (now - lastStatsPrint >= 2000) {
     lastStatsPrint = now;
-    Serial.printf("[Status] Frames Sent: %u | Total Samples: %u | Overflows: %u | Connected: %s\n",
-                  framesSent, sampleCounter, overflowCount, isWsConnected ? "YES" : "NO");
+    Serial.printf("[Status] Frames Sent: %u | Total Samples: %u | Overflows: "
+                  "%u | Connected: %s\n",
+                  framesSent, sampleCounter, overflowCount,
+                  isWsConnected ? "YES" : "NO");
   }
 }

@@ -71,4 +71,34 @@ describe('Synthetic ECG Beat Detection & BPM Accuracy', () => {
       );
     });
   }
+
+  it('automatically detects inverted Lead I polarity and computes BPM accurately', () => {
+    const processor = new ECGProcessor({ sampleRate: 500 });
+    const targetBpm = 72;
+    const totalSamples = 6000;
+    let lastReportedBpm = null;
+    let invertedDetected = false;
+
+    for (let i = 0; i < totalSamples; i++) {
+      // Inverted signal: subtract excursion from baseline
+      const normalAdc = generateSyntheticEcgSample(i, targetBpm, 500);
+      const invertedAdc = 4096 - normalAdc; // Invert around mid-scale
+      const out = processor.processSample(invertedAdc);
+
+      if (out.isInverted) {
+        invertedDetected = true;
+      }
+      if (out.bpm !== null) {
+        lastReportedBpm = out.bpm;
+      }
+    }
+
+    assert.ok(invertedDetected, 'Expected auto-polarity detection to flag isInverted=true');
+    assert.ok(lastReportedBpm !== null, 'Expected valid BPM even with inverted electrode polarity');
+    const error = Math.abs(lastReportedBpm - targetBpm);
+    assert.ok(
+      error <= 3,
+      `Expected BPM ${targetBpm} ± 3 for inverted lead, got ${lastReportedBpm} (error: ${error})`
+    );
+  });
 });

@@ -168,6 +168,7 @@ export class StreamingRelay {
     let latestBpm = null;
     let signalGood = true;
     let hasRPeak = false;
+    let isInverted = false;
 
     const processedSamples = new Array(frame.sampleCount);
     for (let i = 0; i < frame.sampleCount; i++) {
@@ -179,6 +180,7 @@ export class StreamingRelay {
       if (out.isRPeak) hasRPeak = true;
       if (out.bpm !== null) latestBpm = out.bpm;
       signalGood = out.signalGood;
+      if (out.isInverted !== undefined) isInverted = out.isInverted;
     }
 
     // 5. Relay processed data payload to connected viewers
@@ -192,6 +194,7 @@ export class StreamingRelay {
       bpm: latestBpm,
       signalGood,
       hasRPeak,
+      isInverted,
       timestamp: now
     });
   }

@@ -27,10 +27,17 @@ export class ECGProcessor {
   // Total samples processed
   private sampleCounter: number = 0;
 
+  // Polarity / Lead Inversion Tracking
+  private posPeakEMA: number = 0;
+  private negPeakEMA: number = 0;
+  private isInverted: boolean = false;
+  private invertOption: boolean | null = null;
+
   constructor(options: ECGCoreOptions = {}) {
     this.sampleRate = options.sampleRate ?? 500;
     this.minBpm = options.minBpm ?? 40;
     this.maxBpm = options.maxBpm ?? 120;
+    this.invertOption = options.invert ?? null;
 
     this.filterCascade = new ECGFilterCascade();
     this.detector = new PanTompkinsDetector();
@@ -48,6 +55,9 @@ export class ECGProcessor {
     this.currentBpm = null;
     this.isRegularRhythm = false;
     this.sampleCounter = 0;
+    this.posPeakEMA = 0;
+    this.negPeakEMA = 0;
+    this.isInverted = false;
   }
 
   /**
@@ -75,6 +85,9 @@ export class ECGProcessor {
         this.rPeakIntervals = [];
         this.lastRPeakIndex = -1;
         this.currentBpm = null;
+        this.posPeakEMA = 0;
+        this.negPeakEMA = 0;
+        this.isInverted = false;
       }
       this.badSampleCount = 0;
       this.wasSignalGood = true;
@@ -83,8 +96,27 @@ export class ECGProcessor {
     // 4. Cascaded Biquad Filtering (HP 0.5Hz -> Notch1 50Hz -> Notch2 50Hz -> LP 30Hz)
     const filtered = this.filterCascade.process(x);
 
-    // 5. Pan-Tompkins QRS Detection
-    const qrsResult = this.detector.process(filtered);
+    // Track peak positive and negative excursions to detect inverted polarity (Lead I reversal)
+    if (filtered > 0) {
+      this.posPeakEMA = Math.max(filtered, this.posPeakEMA * 0.999);
+    } else {
+      this.negPeakEMA = Math.max(Math.abs(filtered), this.negPeakEMA * 0.999);
+    }
+
+    // Auto-detect lead reversal if negative excursions consistently exceed positive excursions by > 1.6x
+    if (this.sampleCounter > 250) {
+      if (this.negPeakEMA > 1.6 * this.posPeakEMA) {
+        this.isInverted = true;
+      } else if (this.posPeakEMA > 1.3 * this.negPeakEMA) {
+        this.isInverted = false;
+      }
+    }
+
+    const shouldInvert = this.invertOption !== null ? this.invertOption : this.isInverted;
+    const cleanSignal = shouldInvert ? -filtered : filtered;
+
+    // 5. Pan-Tompkins QRS Detection on upright signal
+    const qrsResult = this.detector.process(cleanSignal);
 
     // 6. BPM & Rhythm Regularity Calculation
     // When a QRS or R-peak is identified, calculate RR interval
@@ -132,7 +164,8 @@ export class ECGProcessor {
       sampleIndex: currentIndex,
       raw,
       normalized: x,
-      filtered,
+      filtered: cleanSignal,
+      isInverted: shouldInvert,
       signalGood,
       isQRS: qrsResult.isQRS,
       isRPeak: qrsResult.isRPeak,

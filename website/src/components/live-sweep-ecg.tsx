@@ -17,7 +17,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { useAuth } from '@clerk/nextjs'
-import { Activity, AlertCircle, Heart, Pause, Play, RefreshCw, ZoomIn, Link as LinkIcon, CheckCircle2 } from 'lucide-react'
+import { Activity, AlertCircle, Heart, Pause, Play, RefreshCw, ZoomIn, Link as LinkIcon, CheckCircle2, ArrowDownUp, Info, X } from 'lucide-react'
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'https://guardian-pulse-production.up.railway.app'
 const BACKEND_WS = process.env.NEXT_PUBLIC_BACKEND_WS || 'wss://guardian-pulse-production.up.railway.app'
@@ -34,7 +34,10 @@ export function LiveSweepECG({ className }: { className?: string }) {
   const [liveBpm, setLiveBpm] = useState<number | null>(null)
   const [heartFlash, setHeartFlash] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
-  const [zoom, setZoom] = useState<number>(1.0)
+  const [zoom, setZoom] = useState<number>(2.0) // default 2x zoom for clear clinical view
+  const [invertLead, setInvertLead] = useState<boolean>(false)
+  const [backendInverted, setBackendInverted] = useState<boolean>(false)
+  const [showPlacementInfo, setShowPlacementInfo] = useState<boolean>(false)
   const [pairError, setPairError] = useState<string | null>(null)
   const [pairingLoading, setPairingLoading] = useState(false)
 
@@ -48,8 +51,11 @@ export function LiveSweepECG({ className }: { className?: string }) {
   const isPausedRef = useRef(false)
   isPausedRef.current = isPaused
 
-  const zoomRef = useRef(1.0)
+  const zoomRef = useRef(2.0)
   zoomRef.current = zoom
+
+  const invertLeadRef = useRef(false)
+  invertLeadRef.current = invertLead
 
   // Ring buffer holding normalized ECG values (-1.0 to +1.0)
   const ringBuffer = useRef<Float32Array>(new Float32Array(BUFFER_SIZE))
@@ -130,6 +136,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
           } else if (msg.type === 'ECG_FRAME') {
             setDeviceState(msg.signalGood ? 'live' : 'poor_signal')
             if (msg.bpm !== null) setLiveBpm(msg.bpm)
+            if (msg.isInverted !== undefined) setBackendInverted(msg.isInverted)
 
             // Trigger visual heart flash on detected R-peak
             if (msg.hasRPeak && msg.signalGood) {
@@ -302,7 +309,8 @@ export function LiveSweepECG({ className }: { className?: string }) {
 
         const x = (i / BUFFER_SIZE) * width
         // Map normalized -1..+1 to canvas height with zoom
-        const sampleVal = ringBuffer.current[i] * currentZoom
+        const rawSample = ringBuffer.current[i]
+        const sampleVal = (invertLeadRef.current ? -rawSample : rawSample) * currentZoom
         const y = (height / 2) - (sampleVal * (height * 0.42))
 
         if (!isDrawing) {
@@ -322,7 +330,8 @@ export function LiveSweepECG({ className }: { className?: string }) {
 
         if (rPeakBuffer.current[i] === 1) {
           const x = (i / BUFFER_SIZE) * width
-          const sampleVal = ringBuffer.current[i] * currentZoom
+          const rawSample = ringBuffer.current[i]
+          const sampleVal = (invertLeadRef.current ? -rawSample : rawSample) * currentZoom
           const y = (height / 2) - (sampleVal * (height * 0.42))
 
           ctx.fillStyle = '#ff4d4d'
@@ -371,6 +380,14 @@ export function LiveSweepECG({ className }: { className?: string }) {
               {pairedDeviceId && (
                 <span className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 font-mono text-xs text-muted-foreground">
                   {pairedDeviceId}
+                </span>
+              )}
+              {backendInverted && (
+                <span
+                  className="flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-400"
+                  title="Lead I electrode polarity was reversed; auto-inversion active to ensure upright QRS peaks and accurate BPM"
+                >
+                  <ArrowDownUp className="size-2.5" /> Auto-Polarity
                 </span>
               )}
             </div>
@@ -480,7 +497,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
 
             {/* Offline or No Signal Banner */}
             {deviceState === 'offline' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm">
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm z-10">
                 <AlertCircle className="size-10 text-zinc-500 mb-2" />
                 <p className="text-sm font-medium text-white">ESP32 Device Offline</p>
                 <p className="text-xs text-zinc-400 mt-1">Turn on your ESP32 monitor or connect to Wi-Fi to start streaming</p>
@@ -493,8 +510,56 @@ export function LiveSweepECG({ className }: { className?: string }) {
               </div>
             )}
 
-            {/* Zoom & Pause Floating Overlay */}
-            <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-xl border border-white/10 bg-black/60 px-3 py-1.5 backdrop-blur-md">
+            {/* Electrode Placement Modal */}
+            {showPlacementInfo && (
+              <div className="absolute inset-x-4 top-4 z-20 rounded-2xl border border-white/15 bg-[#121915]/95 p-5 backdrop-blur-xl shadow-2xl text-white">
+                <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2">
+                    <Activity className="size-5 text-emerald-400" />
+                    <h4 className="font-semibold text-sm">BioAmp EXG Electrode Placement Guide (Lead I)</h4>
+                  </div>
+                  <button
+                    onClick={() => setShowPlacementInfo(false)}
+                    className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 my-4 text-xs">
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3">
+                    <div className="flex items-center gap-2 font-bold text-red-400 mb-1">
+                      <span className="size-2 rounded-full bg-red-400" />
+                      Red Cable (IN+)
+                    </div>
+                    <p className="text-zinc-300">Attach to <strong>Right Wrist</strong> (or Right Arm).</p>
+                  </div>
+                  <div className="rounded-xl border border-white/20 bg-black/40 p-3">
+                    <div className="flex items-center gap-2 font-bold text-zinc-200 mb-1">
+                      <span className="size-2 rounded-full bg-zinc-400" />
+                      Black Cable (IN-)
+                    </div>
+                    <p className="text-zinc-300">Attach to <strong>Left Wrist</strong> (or Left Arm).</p>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                    <div className="flex items-center gap-2 font-bold text-amber-400 mb-1">
+                      <span className="size-2 rounded-full bg-amber-400" />
+                      Yellow Cable (REF)
+                    </div>
+                    <p className="text-zinc-300">Attach to <strong>Back of Hand</strong> or bony prominence.</p>
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black/40 border border-white/10 p-3 text-xs text-zinc-400 space-y-1">
+                  <p className="text-emerald-400 font-medium">💡 Why were my heartbeats pointing downwards?</p>
+                  <p>
+                    In standard Lead I ECG, reversing the Red and Black electrodes inverts the voltage polarity, causing downward R-peak spikes.
+                    Our system automatically detects and flips this in real time, but you can also use the <strong>Invert</strong> button below or physically swap the Red & Black electrodes on your wrists.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Controls Floating Overlay */}
+            <div className="absolute bottom-3 right-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/70 px-3 py-1.5 backdrop-blur-md">
               <button
                 onClick={() => setIsPaused(!isPaused)}
                 className="flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white"
@@ -506,13 +571,41 @@ export function LiveSweepECG({ className }: { className?: string }) {
 
               <span className="text-zinc-600">|</span>
 
+              <button
+                onClick={() => setInvertLead(!invertLead)}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 text-xs font-mono transition-colors ${
+                  invertLead
+                    ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+                title="Manually invert ECG waveform polarity"
+              >
+                <ArrowDownUp className="size-3" />
+                {invertLead ? 'Inverted' : 'Invert'}
+              </button>
+
+              <span className="text-zinc-600">|</span>
+
+              <button
+                onClick={() => setShowPlacementInfo(!showPlacementInfo)}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+                title="View electrode placement guide"
+              >
+                <Info className="size-3 text-sky-400" />
+                Placement
+              </button>
+
+              <span className="text-zinc-600">|</span>
+
               <div className="flex items-center gap-1">
                 <ZoomIn className="size-3.5 text-zinc-400" />
-                {([1.0, 1.5, 2.0] as const).map((z) => (
+                {([1.0, 1.5, 2.0, 3.0, 4.0] as const).map((z) => (
                   <button
                     key={z}
                     onClick={() => setZoom(z)}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${zoom === z ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'text-zinc-400 hover:text-white'}`}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                      zoom === z ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'text-zinc-400 hover:text-white'
+                    }`}
                   >
                     {z}x
                   </button>
