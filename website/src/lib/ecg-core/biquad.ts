@@ -58,25 +58,52 @@ export const COEFFS_500HZ: Record<string, BiquadCoeffs> = {
   }
 };
 
+/**
+ * 10-point moving average filter specifically tuned for 500 Hz sample rate.
+ * Has exact analytical transmission zeroes at 50 Hz, 100 Hz, 150 Hz, and 200 Hz,
+ * completely wiping out AC powerline mains hum and all its harmonics.
+ */
+export class Mains50HzFilter {
+  private buf: Float64Array = new Float64Array(10);
+  private idx: number = 0;
+  private sum: number = 0;
+
+  public process(sample: number): number {
+    this.sum -= this.buf[this.idx];
+    this.buf[this.idx] = sample;
+    this.sum += sample;
+    this.idx = (this.idx + 1) % 10;
+    return this.sum / 10;
+  }
+
+  public reset(): void {
+    this.buf.fill(0);
+    this.idx = 0;
+    this.sum = 0;
+  }
+}
+
 export class ECGFilterCascade {
   private hp: BiquadSection;
   private notch1: BiquadSection;
   private notch2: BiquadSection;
   private lp: BiquadSection;
+  private mains50Hz: Mains50HzFilter;
 
   constructor() {
     this.hp = new BiquadSection(COEFFS_500HZ.HP);
     this.notch1 = new BiquadSection(COEFFS_500HZ.Notch1);
     this.notch2 = new BiquadSection(COEFFS_500HZ.Notch2);
     this.lp = new BiquadSection(COEFFS_500HZ.LP);
+    this.mains50Hz = new Mains50HzFilter();
   }
 
-  public process(sample: number): number {
+  public process(sample: number, enableMainsNotch: boolean = true): number {
     const s1 = this.hp.step(sample);
     const s2 = this.notch1.step(s1);
     const s3 = this.notch2.step(s2);
     const s4 = this.lp.step(s3);
-    return s4;
+    return enableMainsNotch ? this.mains50Hz.process(s4) : s4;
   }
 
   public reset(): void {
@@ -84,5 +111,6 @@ export class ECGFilterCascade {
     this.notch1.reset();
     this.notch2.reset();
     this.lp.reset();
+    this.mains50Hz.reset();
   }
 }
