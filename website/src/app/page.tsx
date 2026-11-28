@@ -72,7 +72,7 @@ export default function Landing() {
                 <ul className="mt-4 mb-7 space-y-3 text-[15px]">
                   {p.d.map((line) => <li key={line} className="flex gap-3"><i className="mt-2 size-1.5 shrink-0 rounded-full bg-current" /><span className="opacity-90">{line}</span></li>)}
                 </ul>
-                <LiquidButton variant={p.b} className="mt-auto" onClick={enter}>{isSignedIn ? 'Open my panel' : `Sign in as ${p.t.toLowerCase()}`}</LiquidButton>
+                <LiquidButton variant={p.b} className="mt-auto" onClick={() => (isSignedIn ? enter() : router.push(`/sign-in?as=${p.t === 'Administrator' ? 'admin' : p.t.toLowerCase()}`))}>{isSignedIn ? 'Open my panel' : `Sign in as ${p.t.toLowerCase()}`}</LiquidButton>
               </motion.article>
             ))}
           </div>

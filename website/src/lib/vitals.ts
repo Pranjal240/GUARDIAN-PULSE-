@@ -5,13 +5,31 @@ export type BpmStatus = 'normal' | 'warning' | 'critical'
 
 export const CALCULATING_MS = 4000
 export const STALE_MS = 60_000
+export const ACTIVE_SESSION_MS = 3 * 3_600_000
+
+/**
+ * Only patients logged into the patient panel within the last 3 hours stay active
+ * automatically, unless an administrator explicitly switched monitoring on afterwards.
+ */
+export function isSessionActive(
+  p: { monitor_enabled: boolean; monitor_enabled_at?: string | null; last_active?: string | null },
+  now = Date.now(),
+): boolean {
+  if (!p.monitor_enabled) return false
+  if (p.last_active === undefined) return true
+  const lastActiveMs = p.last_active ? Date.parse(p.last_active) : 0
+  const enabledMs = p.monitor_enabled_at ? Date.parse(p.monitor_enabled_at) : 0
+  const recentPatientSession = lastActiveMs > 0 && now - lastActiveMs <= ACTIVE_SESSION_MS
+  const adminTurnedOnAfter = enabledMs > lastActiveMs
+  return recentPatientSession || adminTurnedOnAfter
+}
 
 export function feedState(
-  p: { monitor_enabled: boolean; monitor_enabled_at?: string | null },
+  p: { monitor_enabled: boolean; monitor_enabled_at?: string | null; last_active?: string | null },
   vitals?: { updated_at: string } | null,
   now = Date.now(),
 ): FeedState {
-  if (!p.monitor_enabled) return 'off'
+  if (!isSessionActive(p, now)) return 'off'
   if (p.monitor_enabled_at && now - Date.parse(p.monitor_enabled_at) < CALCULATING_MS) return 'calculating'
   return vitals && now - Date.parse(vitals.updated_at) < STALE_MS ? 'live' : 'nosignal'
 }
@@ -46,10 +64,10 @@ export function responseByDay(rows: { created_at: string; resolved_at?: string |
 export function bpmBuckets(bpms: number[]) {
   const bands: [string, (n: number) => boolean][] = [
     ['<50', (n) => n < 50],
-    ['50–60', (n) => n >= 50 && n < 60],
-    ['60–80', (n) => n >= 60 && n < 80],
-    ['80–100', (n) => n >= 80 && n < 100],
-    ['100–120', (n) => n >= 100 && n <= 120],
+    ['50 to 60', (n) => n >= 50 && n < 60],
+    ['60 to 80', (n) => n >= 60 && n < 80],
+    ['80 to 100', (n) => n >= 80 && n < 100],
+    ['100 to 120', (n) => n >= 100 && n <= 120],
     ['>120', (n) => n > 120],
   ]
   return bands.map(([label, test]) => ({ label, value: bpms.filter(test).length }))

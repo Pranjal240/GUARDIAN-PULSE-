@@ -66,5 +66,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Guardian Pulse requires camera access for Emergency SOS video streaming.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Guardian Pulse requires microphone access for Emergency SOS audio communication.</string>
 </dict>
 </plist>

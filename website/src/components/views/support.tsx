@@ -11,6 +11,7 @@ import { Avatar, Badge, Empty, Problem, Segment } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { cn } from '@/lib/cn'
 import { actions, useInbox, usePatients } from '@/lib/data'
+import { byOrder } from '@/lib/order'
 
 export default function Support() {
   const { me, openPatient, openSearch } = useStaff()
@@ -24,10 +25,11 @@ export default function Support() {
   const isOpen = (p: { id: string; needs_support: boolean }) => p.needs_support || !!inbox?.get(p.id)?.unread
   const list = (patients ?? []).filter((p) => tab === 'all' || isOpen(p)).sort((a, b) =>
     Number(b.camera_active) - Number(a.camera_active) || Number(b.needs_support) - Number(a.needs_support)
-    || (inbox?.get(b.id)?.at ?? '').localeCompare(inbox?.get(a.id)?.at ?? ''))
+    || (inbox?.get(b.id)?.at ?? '').localeCompare(inbox?.get(a.id)?.at ?? '')
+    || byOrder('active', Date.now(), (p: typeof a) => p)(a, b))
 
   return (
-    <div className="glass grid h-[calc(100svh-190px)] min-h-[520px] overflow-hidden lg:h-[calc(100svh-180px)] md:grid-cols-[320px_minmax(0,1fr)]">
+    <div className="glass grid h-[calc(100svh-290px)] min-h-[520px] overflow-hidden lg:h-[calc(100svh-270px)] md:grid-cols-[320px_minmax(0,1fr)]">
       <div className={cn('flex min-h-0 flex-col border-black/10 md:border-r', current && 'hidden md:flex')}>
         <div className="space-y-3 border-b border-black/10 p-3">
           <Segment label="Conversations" value={tab} onChange={setTab} options={[{ id: 'open', label: 'Open', count: patients?.filter(isOpen).length }, { id: 'all', label: 'All patients' }]} />

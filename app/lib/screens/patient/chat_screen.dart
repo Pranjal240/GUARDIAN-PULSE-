@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import '../../core/constants.dart';
-import '../../providers/sensor_providers.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import '../../core/app_colors.dart';
+import '../../core/app_constants.dart';
+import '../../core/app_fonts.dart';
 import '../../services/api_service.dart';
 import '../../services/database_service.dart';
+import '../../services/media_service.dart';
+import '../../providers/chat_provider.dart';
+import '../../widgets/image_lightbox.dart';
+import 'package:timeago/timeago.dart' as timeago;
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String userId;
@@ -16,325 +21,404 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  final _msgController = TextEditingController();
-  bool _isTyping = false;
-  final _scrollController = ScrollController();
+  late TabController _tabCtrl;
+  final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  bool _sending = false;
+  int _activeTab = 0;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl.addListener(() {
+      setState(() => _activeTab = _tabCtrl.index);
+    });
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
-    _msgController.dispose();
-    _scrollController.dispose();
+    _tabCtrl.dispose();
+    _msgCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _sendMessage() async {
-    final text = _msgController.text.trim();
-    if (text.isEmpty) return;
-    _msgController.clear();
+  Future<void> _sendMessage(String text) async {
+    if (text.trim().isEmpty || _sending) return;
+    setState(() => _sending = true);
+    _msgCtrl.clear();
 
-    await DatabaseService.instance.sendChatMessage({
-      'userId': widget.userId,
-      'message': text,
-      'sender': 'user',
-    });
-
-    setState(() => _isTyping = true);
     try {
-      final result = await ApiService.sendChatMessage(
-        widget.userId,
-        text,
-        history: [],
-      );
-      final reply = result['response'] as String? ?? 'Sorry, I could not process that.';
+      // Save user message to Firebase
       await DatabaseService.instance.sendChatMessage({
         'userId': widget.userId,
-        'message': reply,
-        'sender': 'ai',
+        'message': text.trim(),
+        'sender': 'user',
+        'senderName': 'Patient',
+        'tab': _activeTab == 0 ? 'ai' : 'support',
       });
+
+      // If AI tab, get AI response
+      if (_activeTab == 0) {
+        try {
+          final response = await ApiService.sendChatMessage(
+            widget.userId,
+            text.trim(),
+          );
+          final aiMessage = response['response'] as String? ??
+              response['message'] as String? ??
+              'I apologize, I could not process that request.';
+
+          await DatabaseService.instance.sendChatMessage({
+            'userId': widget.userId,
+            'message': aiMessage,
+            'sender': 'ai',
+            'senderName': 'Guardian AI',
+            'tab': 'ai',
+          });
+        } catch (_) {
+          // AI response failed, message still stored
+        }
+      }
+
+      _scrollToBottom();
     } catch (e) {
-      await DatabaseService.instance.sendChatMessage({
-        'userId': widget.userId,
-        'message': 'Sorry, I\'m having trouble connecting. Please try again.',
-        'sender': 'ai',
-      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to send message'),
+            backgroundColor: AppColors.alertRed,
+          ),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _isTyping = false);
+      if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _sendImage() async {
+    final file = await MediaService.instance.pickFromGallery();
+    if (file == null) return;
+
+    setState(() => _sending = true);
+    try {
+      final url = await MediaService.instance.uploadFile(file);
+      if (url != null) {
+        await DatabaseService.instance.sendChatMessage({
+          'userId': widget.userId,
+          'message': '[Image]',
+          'mediaUrl': url,
+          'sender': 'user',
+          'senderName': 'Patient',
+          'tab': _activeTab == 0 ? 'ai' : 'support',
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _sending = false);
+  }
+
+  void _scrollToBottom() {
+    Future.delayed(const Duration(milliseconds: 300), () {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final messagesAsync = ref.watch(chatMessagesProvider(widget.userId));
+
     return Scaffold(
-      backgroundColor: kBgApp,
+      backgroundColor: AppColors.bgPrimary,
       appBar: AppBar(
-        title: const Text('AI Health Chat'),
+        title: const Text('Chat'),
         automaticallyImplyLeading: false,
         bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: kBeige,
-          indicatorWeight: 3,
-          labelColor: kBeige,
-          unselectedLabelColor: kTextMuted,
+          controller: _tabCtrl,
           tabs: const [
-            Tab(text: 'Guardian AI 🫀'),
-            Tab(text: 'Live Support'),
+            Tab(text: '🤖 AI Assistant'),
+            Tab(text: '🩺 Live Support'),
           ],
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildAiTab(),
-          _buildSupportTab(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAiTab() {
-    final chatsAsync = ref.watch(chatMessagesProvider(widget.userId));
-    final bpm = ref.watch(latestBpmProvider(widget.userId));
-
-    return Column(
-      children: [
-        // ── Health Context Card ────────────────────
-        Padding(
-          padding: const EdgeInsets.all(kPad),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: kBgCard,
-              borderRadius: BorderRadius.circular(kCardRadius),
-              border: Border(left: const BorderSide(color: kBeige, width: 3)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.monitor_heart, color: kBeige, size: 18),
-                const SizedBox(width: 8),
-                Text(
-                  'Current BPM: $bpm',
-                  style: const TextStyle(fontSize: 13, color: kTextSecondary),
-                ),
-                const Spacer(),
-                Text('Context is shared with AI',
-                    style: TextStyle(fontSize: 11, color: kTextMuted)),
-              ],
-            ),
-          ),
-        ).animate().fade(duration: 300.ms),
-
-        // ── Messages ──────────────────────────────
-        Expanded(
-          child: chatsAsync.when(
-            data: (messages) {
-              final aiChats = messages.where((m) =>
-                  m['sender'] == 'user' || m['sender'] == 'ai').toList();
-              return ListView.builder(
-                controller: _scrollController,
-                padding: const EdgeInsets.symmetric(horizontal: kPad),
-                itemCount: aiChats.length + (_isTyping ? 1 : 0),
-                itemBuilder: (_, i) {
-                  if (_isTyping && i == aiChats.length) {
-                    return _buildTypingIndicator();
-                  }
-                  return _buildBubble(aiChats[i]);
-                },
-              );
-            },
-            loading: () => const Center(child: CircularProgressIndicator(color: kBeige)),
-            error: (_, __) => const Center(child: Text('Failed to load messages')),
-          ),
-        ),
-
-        // ── Input Bar ──────────────────────────────
-        _buildInputBar(),
-      ],
-    );
-  }
-
-  Widget _buildSupportTab() {
-    final chatsAsync = ref.watch(chatMessagesProvider(widget.userId));
-    return Column(
-      children: [
-        Expanded(
-          child: chatsAsync.when(
-            data: (messages) {
-              final support = messages
-                  .where((m) => m['sender'] == 'user' || m['sender'] == 'admin')
-                  .toList();
-              if (support.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.support_agent, size: 48, color: kTextMuted),
-                      const SizedBox(height: 12),
-                      const Text('No active support conversation',
-                          style: TextStyle(color: kTextSecondary)),
-                      const SizedBox(height: 8),
-                      Text('A healthcare professional will respond to your messages.',
-                          style: TextStyle(fontSize: 12, color: kTextMuted)),
-                    ],
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Clear Chat',
+            onPressed: () async {
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: AppColors.bgModal,
+                  title: Text('Clear Chat?',
+                      style: AppFonts.heading()),
+                  content: Text(
+                    'This will delete all messages.',
+                    style: AppFonts.body(color: AppColors.textSecond),
                   ),
-                );
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirm == true) {
+                await DatabaseService.instance
+                    .clearChat(widget.userId);
               }
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: kPad),
-                itemCount: support.length,
-                itemBuilder: (_, i) => _buildBubble(support[i]),
-              );
             },
-            loading: () => const Center(child: CircularProgressIndicator(color: kBeige)),
-            error: (_, __) => const SizedBox(),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Messages list
+          Expanded(
+            child: messagesAsync.when(
+              loading: () => const Center(
+                child: CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation(
+                      AppColors.accentBeige),
+                ),
+              ),
+              error: (e, _) => Center(
+                child: Text('Error loading messages',
+                    style: AppFonts.body(color: AppColors.alertRed)),
+              ),
+              data: (messages) {
+                final filtered = messages
+                    .where((m) {
+                      final tab = m['tab'] as String? ?? 'ai';
+                      return _activeTab == 0
+                          ? tab == 'ai'
+                          : tab == 'support';
+                    })
+                    .toList();
+
+                if (filtered.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _activeTab == 0
+                              ? Icons.smart_toy_rounded
+                              : Icons.headset_mic_rounded,
+                          size: 48,
+                          color: AppColors.textMuted,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _activeTab == 0
+                              ? 'Ask Guardian AI anything about your health'
+                              : 'Chat with live support',
+                          style:
+                              AppFonts.body(color: AppColors.textMuted),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _scrollToBottom());
+
+                return ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.all(kPadSm),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) =>
+                      _ChatBubble(message: filtered[i]),
+                );
+              },
+            ),
+          ),
+
+          // Input bar
+          Container(
+            padding: const EdgeInsets.symmetric(
+                horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.bgNav,
+              border: Border(
+                top: BorderSide(
+                    color: AppColors.oliveMid.withValues(alpha: 0.3)),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.image_outlined,
+                        color: AppColors.accentBeige),
+                    onPressed: _sendImage,
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _msgCtrl,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: _activeTab == 0
+                            ? 'Ask Guardian AI...'
+                            : 'Message support...',
+                        border: InputBorder.none,
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      onSubmitted: _sendMessage,
+                    ),
+                  ),
+                  if (_sending)
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation(
+                              AppColors.accentBeige),
+                        ),
+                      ),
+                    )
+                  else
+                    IconButton(
+                      icon: const Icon(Icons.send_rounded,
+                          color: AppColors.accentBeige),
+                      onPressed: () =>
+                          _sendMessage(_msgCtrl.text),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatBubble extends StatelessWidget {
+  final Map<String, dynamic> message;
+  const _ChatBubble({required this.message});
+
+  bool get _isUser => message['sender'] == 'user';
+  bool get _isAi => message['sender'] == 'ai';
+
+  @override
+  Widget build(BuildContext context) {
+    final text = message['message'] as String? ?? '';
+    final mediaUrl = message['mediaUrl'] as String?;
+    final ts = message['timestamp'] as int?;
+    final senderName = message['senderName'] as String?;
+
+    return Align(
+      alignment: _isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.8,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: _isUser
+              ? AppColors.accentBeige.withValues(alpha: 0.2)
+              : _isAi
+                  ? AppColors.oliveHigh.withValues(alpha: 0.25)
+                  : AppColors.bgCard,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft:
+                _isUser ? const Radius.circular(16) : Radius.zero,
+            bottomRight:
+                _isUser ? Radius.zero : const Radius.circular(16),
+          ),
+          border: Border.all(
+            color: _isUser
+                ? AppColors.accentBeige.withValues(alpha: 0.15)
+                : AppColors.oliveMid.withValues(alpha: 0.2),
           ),
         ),
-        _buildInputBar(isSupport: true),
-      ],
-    );
-  }
-
-  Widget _buildBubble(Map<String, dynamic> message) {
-    final isUser = message['sender'] == 'user';
-    final isAdmin = message['sender'] == 'admin';
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (!isUser) ...[
-            CircleAvatar(
-              radius: 15,
-              backgroundColor: kOlive,
-              child: const Text('AI', style: TextStyle(fontSize: 9, color: kBeige)),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                gradient: isUser
-                    ? const LinearGradient(colors: [kBeige, kBeigeMuted])
-                    : isAdmin
-                        ? null
-                        : null,
-                color: isUser ? null : isAdmin ? kOlive : kBgCard,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(16),
-                  topRight: const Radius.circular(16),
-                  bottomLeft: Radius.circular(isUser ? 16 : 4),
-                  bottomRight: Radius.circular(isUser ? 4 : 16),
-                ),
-              ),
-              child: Text(
-                message['message'] as String? ?? '',
-                style: TextStyle(
-                  color: isUser ? kBgApp : kTextPrimary,
-                  fontSize: 13,
-                  height: 1.5,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTypingIndicator() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 15,
-            backgroundColor: kOlive,
-            child: const Text('AI', style: TextStyle(fontSize: 9, color: kBeige)),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: kBgCard,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: List.generate(3, (i) {
-                return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  width: 7,
-                  height: 7,
-                  decoration: const BoxDecoration(
-                    color: kBeige,
-                    shape: BoxShape.circle,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (senderName != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  senderName,
+                  style: AppFonts.label(
+                    color: _isAi
+                        ? AppColors.okGreen
+                        : AppColors.accentBeige,
                   ),
-                )
-                    .animate(delay: Duration(milliseconds: i * 150),
-                        onPlay: (c) => c.repeat(reverse: true))
-                    .scale(begin: const Offset(0.6, 0.6), end: const Offset(1.2, 1.2));
-              }),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInputBar({bool isSupport = false}) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      decoration: BoxDecoration(
-        color: kBgNav,
-        border: Border(top: BorderSide(color: kBeige.withOpacity(0.08))),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.attach_file_rounded, color: kTextSecondary, size: 22),
-          const SizedBox(width: 8),
-          Icon(Icons.camera_alt_outlined, color: kTextSecondary, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _msgController,
-              style: const TextStyle(color: kTextPrimary, fontSize: 14),
-              decoration: InputDecoration(
-                hintText: isSupport ? 'Message support...' : 'Ask Guardian AI...',
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  borderSide: BorderSide.none,
                 ),
-                filled: true,
-                fillColor: kBgCard,
               ),
-              onSubmitted: (_) => _sendMessage(),
-            ),
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: _sendMessage,
-            child: Container(
-              width: 42,
-              height: 42,
-              decoration: const BoxDecoration(
-                gradient: kBeigeGradient,
-                shape: BoxShape.circle,
+            if (mediaUrl != null)
+              GestureDetector(
+                onTap: () =>
+                    ImageLightbox.show(context, mediaUrl),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: CachedNetworkImage(
+                    imageUrl: mediaUrl,
+                    height: 180,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) => Container(
+                      height: 180,
+                      color: AppColors.bgInput,
+                      child: const Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation(
+                              AppColors.accentBeige),
+                        ),
+                      ),
+                    ),
+                    errorWidget: (_, __, ___) => Container(
+                      height: 80,
+                      color: AppColors.bgInput,
+                      child: const Icon(Icons.broken_image,
+                          color: AppColors.textMuted),
+                    ),
+                  ),
+                ),
               ),
-              child: const Icon(Icons.send_rounded, color: kBgApp, size: 18),
-            ),
-          ),
-        ],
+            if (text.isNotEmpty && text != '[Image]')
+              Padding(
+                padding: EdgeInsets.only(top: mediaUrl != null ? 8 : 0),
+                child: Text(
+                  text,
+                  style: AppFonts.body(
+                    color: AppColors.textPrimary,
+                    size: 14,
+                  ),
+                ),
+              ),
+            if (ts != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  timeago.format(
+                      DateTime.fromMillisecondsSinceEpoch(ts)),
+                  style: AppFonts.bodyMuted(),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

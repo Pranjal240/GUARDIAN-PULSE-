@@ -48,7 +48,7 @@ export default function AuditLog() {
     <Card>
       <Head title="Activity log" sub="Every change to access, monitoring and alerts">
         {only && <LiquidButton size="sm" onClick={() => setOnly(null)}><X className="size-3.5" />Show all</LiquidButton>}
-        <SearchField placeholder="Search the log" onOpen={() => setOpen(true)} className="max-w-64" />
+        <SearchField placeholder="Search the log" onOpen={() => setOpen(true)} className="sm:max-w-64" />
       </Head>
       {error && <Problem message={error} />}
       {!entries ? <Loading /> : shown.length === 0 ? <Empty icon={ScrollText} title="Nothing recorded yet" /> : (
@@ -58,7 +58,7 @@ export default function AuditLog() {
             return (
               <motion.li key={e.id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: Math.min(i, 15) * 0.02 }} className="well flex items-center gap-3 p-3">
                 <span className={cn('grid size-10 shrink-0 place-items-center rounded-xl bg-black/5', TONE_TEXT[tone])}><Icon className="size-5" /></span>
-                <span className="min-w-0 flex-1"><b className="block truncate text-sm">{title(e)}</b><span className="block truncate text-xs text-muted">{e.details} — by {e.performed_by_name ?? 'System'}</span></span>
+                <span className="min-w-0 flex-1"><b className="line-clamp-2 text-sm">{title(e)}</b><span className="line-clamp-2 text-xs text-muted [overflow-wrap:anywhere]">{e.details?.replace(/\s*[—–]\s*/g, '. ')} · {e.performed_by_name ?? 'System'}</span></span>
                 <time className="shrink-0 text-right text-xs text-muted" dateTime={e.created_at} title={new Date(e.created_at).toLocaleString('en-IN')}>{ago(e.created_at)}</time>
               </motion.li>
             )

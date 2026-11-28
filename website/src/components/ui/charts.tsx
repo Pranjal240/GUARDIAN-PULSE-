@@ -29,7 +29,7 @@ export function Bars({ data, unit, label, tone = () => 'green', height = 190 }: 
   return (
     <figure>
       <figcaption className="flex items-baseline gap-2" aria-live="polite">
-        <b className="font-display text-[32px] leading-none font-bold">{current.value ?? '—'}</b>
+        <b className="font-display text-[32px] leading-none font-bold">{current.value ?? 0}</b>
         <span className="text-[13px] font-medium text-muted">{current.value == null ? 'no records' : unit} · {current.label}</span>
       </figcaption>
       <div ref={area} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={data.length - 1} aria-valuenow={sel}
@@ -58,9 +58,9 @@ export function Bars({ data, unit, label, tone = () => 'green', height = 190 }: 
           ? data.map((d) => <span key={d.label} className="min-w-0 flex-1 truncate text-center">{d.label}</span>)
           : [0, Math.floor((data.length - 1) / 2), data.length - 1].map((i) => <span key={i}>{data[i].label}</span>)}
       </div>
-      <table className="sr-only"><caption>{label}</caption><tbody>
+      <div className="sr-only"><table><caption>{label}</caption><tbody>
         {data.map((d) => <tr key={d.label}><th>{d.label}</th><td>{d.value ?? 'no records'}</td></tr>)}
-      </tbody></table>
+      </tbody></table></div>
     </figure>
   )
 }
@@ -182,7 +182,7 @@ export function Gauge({ value, min, max, unit, caption, tone = 'green', classNam
       </svg>
       <div className="pointer-events-none absolute inset-x-0 top-[34%] flex flex-col items-center">
         <small className="text-[11px] font-bold tracking-[0.1em] text-muted uppercase">{caption}</small>
-        <b className="mt-1 font-display text-[64px] leading-none font-bold" style={{ color: value == null ? '#a99370' : TONE_HEX[tone] }}>{value ?? '--'}</b>
+        <b className={cn('mt-1 font-display leading-none font-bold', value == null ? 'py-3 text-[26px]' : 'text-[64px]')} style={{ color: value == null ? '#8a7c69' : TONE_HEX[tone] }}>{value ?? 'No data'}</b>
         <span className="mt-1.5 text-xs text-muted">{unit}</span>
       </div>
     </div>

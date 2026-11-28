@@ -18,7 +18,7 @@ type Icon = ComponentType<{ className?: string }>
 export function Card({ className, children, delay = 0, ...rest }: HTMLAttributes<HTMLElement> & { delay?: number }) {
   return (
     <motion.section {...(rest as object)} initial={{ opacity: 0, y: 28, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.7, delay, ease: EASE }} className={cn('glass min-w-0 p-4 sm:p-5', className)}>
+      whileHover={{ y: -3, transition: { duration: 0.2 } }} transition={{ duration: 0.4, delay, ease: EASE }} className={cn('glass min-w-0 p-4 sm:p-5', className)}>
       {children}
     </motion.section>
   )
@@ -27,7 +27,7 @@ export function Card({ className, children, delay = 0, ...rest }: HTMLAttributes
 export function Head({ title, sub, children }: { title: string; sub?: string; children?: ReactNode }) {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_12rem]">
         <h2 className="truncate text-[19px] leading-tight font-semibold">{title}</h2>
         {sub && <p className="mt-0.5 text-[13px] text-muted">{sub}</p>}
       </div>
@@ -55,7 +55,7 @@ export function PageHead({ title, accent, sub, children }: { title: string; acce
         </h1>
         {sub && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="mt-1.5 text-muted">{sub}</motion.p>}
       </div>
-      {children && <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="flex flex-wrap gap-3">{children}</motion.div>}
+      {children && <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="flex flex-wrap gap-3 max-sm:grid max-sm:w-full max-sm:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">{children}</motion.div>}
     </div>
   )
 }
@@ -81,7 +81,7 @@ export function Kpi({ icon: I, label, value, suffix, foot, tone = 'dim', delay =
         )}
       </span>
       <span className="mt-auto pt-3 font-display text-[44px] leading-none font-bold tracking-tight sm:text-[50px]">
-        {value == null ? '—' : still ? value : <StatsCounter value={value} duration={0.9} />}
+        {value == null ? <span className="text-2xl">No data</span> : still ? value : <StatsCounter value={value} duration={0.9} />}
         {value != null && suffix && <span className="ml-1.5 text-base font-semibold opacity-70">{suffix}</span>}
       </span>
       {foot && <span className="mt-2 text-[13px] font-medium opacity-80">{foot}</span>}
@@ -93,7 +93,7 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} title={label} disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onChange(!on) }}
-      className={cn('relative inline-flex h-8 w-[52px] shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors duration-300 disabled:opacity-50',
+      className={cn('relative inline-flex h-8 w-[52px] shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors duration-300 after:absolute after:-inset-1.5 disabled:opacity-50',
         on ? 'bg-green' : 'bg-sand shadow-[inset_0_0_0_1.5px_rgba(23,18,13,0.2)]')}>
       <motion.span initial={false} animate={{ x: on ? 20 : 0 }} transition={SPRING}
         className={cn('block size-6 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.3)]', on ? 'bg-card' : 'bg-red')} />
@@ -101,15 +101,17 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
   )
 }
 
-export function Segment<T extends string>({ value, options, onChange, label }: {
+export function Segment<T extends string>({ value, options, onChange, label, wrap }: {
   value: T; options: { id: T; label: string; count?: number }[]; onChange: (v: T) => void; label: string
+  /** on phones, lay many choices out in rows of three so none is hidden off the side */
+  wrap?: boolean
 }) {
   const uid = useId()
   return (
-    <div role="group" aria-label={label} className="flex max-w-full gap-0.5 overflow-x-auto rounded-full bg-card p-[5px] shadow-[0_0_0_1px_rgba(23,18,13,0.08),0_8px_20px_-14px_rgba(60,40,15,0.5)]">
+    <div role="group" aria-label={label} className={cn('no-scrollbar flex max-w-full gap-0.5 overflow-x-auto rounded-full bg-card p-[5px] max-sm:w-full shadow-[0_0_0_1px_rgba(23,18,13,0.08),0_8px_20px_-14px_rgba(60,40,15,0.5)]', wrap && 'max-sm:flex-wrap max-sm:rounded-[24px]')}>
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
-          className={cn('relative h-9 cursor-pointer rounded-full px-4 text-[13px] font-semibold whitespace-nowrap transition-colors', value === o.id ? 'text-card' : 'text-muted hover:text-ink')}>
+          className={cn('relative h-9 cursor-pointer rounded-full px-4 text-[13px] font-semibold whitespace-nowrap transition-colors max-sm:h-10 max-sm:flex-1 max-sm:px-2.5', value === o.id ? 'text-card' : 'text-muted hover:text-ink', wrap && 'max-sm:basis-[31%]')}>
           {value === o.id && <motion.span layoutId={uid} className="ink-card absolute inset-0 rounded-full" transition={SPRING} />}
           <span className="relative">{o.label}{o.count != null && <span className="ml-1.5 font-mono opacity-65">{o.count}</span>}</span>
         </button>

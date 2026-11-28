@@ -4,37 +4,41 @@ import { motion } from 'framer-motion'
 import { Activity } from 'lucide-react'
 import { useState } from 'react'
 import { EcgTrace } from '@/components/ecg-trace'
-import { MonitorSwitch, SearchField, ago } from '@/components/staff/parts'
+import { MonitorSwitch, SearchField, Seen, SortSelect } from '@/components/staff/parts'
 import { useStaff } from '@/components/staff/shell'
 import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Empty, Problem, Segment, TONE_TEXT } from '@/components/ui/glass'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { cn } from '@/lib/cn'
 import { usePatients } from '@/lib/data'
+import { byOrder, isActiveNow, type Order } from '@/lib/order'
 import { bpmStatus } from '@/lib/vitals'
 
-type Filter = 'all' | 'live' | 'critical' | 'warning' | 'normal'
+type Filter = 'all' | 'active' | 'live' | 'critical' | 'warning' | 'normal'
 
 export default function HeartMonitor() {
   const { openPatient, openSearch } = useStaff()
   const { data: patients, error } = usePatients()
   const [filter, setFilter] = useState<Filter>('all')
+  const [order, setOrder] = useState<Order>('active')
   const now = useNow()
   const cards = (patients ?? []).map((p) => {
     const feed = readFeed(p, now)
     return { p, ...feed, status: feed.vitals?.bpm ? bpmStatus(feed.vitals.bpm, p) : null }
   })
-  const passes = (c: (typeof cards)[number], f: Filter) => f === 'all' || (f === 'live' ? c.state === 'live' : c.status === f)
+  const passes = (c: (typeof cards)[number], f: Filter) => f === 'all' || (f === 'active' ? isActiveNow(c.p, now) : f === 'live' ? c.state === 'live' : c.status === f)
   const rank = { critical: 0, warning: 1, normal: 2 }
-  // most urgent first, then live, then everyone else
-  const shown = cards.filter((c) => passes(c, filter)).sort((a, b) => (a.status ? rank[a.status] : 3) - (b.status ? rank[b.status] : 3))
+  // within "active first", the most urgent reading leads its group
+  const shown = cards.filter((c) => passes(c, filter)).sort(byOrder<(typeof cards)[number]>(order, now, (c) => c.p, (c) => (c.status ? rank[c.status] : 3)))
 
   return (<>
     <div className="flex flex-wrap items-center gap-3">
-      <SearchField placeholder="Search patients" onOpen={() => openSearch()} className="max-w-sm" />
-      <span className="flex-1" />
-      <Segment label="Filter by status" value={filter} onChange={setFilter} options={(['all', 'live', 'critical', 'warning', 'normal'] as const).map((id) => ({
-        id, label: { all: 'All', live: 'Live', critical: 'Critical', warning: 'Elevated', normal: 'Normal' }[id], count: cards.filter((c) => passes(c, id)).length,
+      <div className="flex min-w-0 flex-[1_1_20rem] items-center gap-3">
+        <SearchField placeholder="Search patients" onOpen={() => openSearch()} className="min-w-0 max-w-sm flex-1" />
+        <SortSelect value={order} onChange={setOrder} />
+      </div>
+      <Segment wrap label="Filter by status" value={filter} onChange={setFilter} options={(['all', 'active', 'live', 'critical', 'warning', 'normal'] as const).map((id) => ({
+        id, label: { all: 'All', active: 'Active', live: 'Live', critical: 'Critical', warning: 'Elevated', normal: 'Normal' }[id], count: cards.filter((c) => passes(c, id)).length,
       }))} />
     </div>
     {error && <Problem message={error} />}
@@ -51,9 +55,9 @@ export default function HeartMonitor() {
             </div>
             <EcgTrace state={state} bpm={vitals?.bpm} className="mt-3" />
             <div className="mt-3 flex items-end justify-between">
-              <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}>{vitals?.bpm ?? '--'}<small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
+              <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}>{vitals?.bpm ?? 'Off'}<small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
               <div className="text-right text-xs text-muted"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
-                <p className="mt-1">HRV {vitals?.hrv ?? '--'} ms · seen {ago(p.last_active, now)}</p></div>
+                <p className="mt-1">HRV {vitals?.hrv != null ? `${vitals.hrv} ms` : 'not available'} · <Seen at={p.last_active} name={p.name} now={now} /></p></div>
             </div>
           </motion.article>
         ))}

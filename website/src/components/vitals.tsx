@@ -40,10 +40,10 @@ const band = (v: number, good: boolean, fair: boolean, words: [string, string, s
   good ? ['green', words[0]] : fair ? ['beige', words[1]] : ['red', words[2]]
 
 export const VITALS: Def[] = [
-  { label: 'Blood oxygen', icon: Droplets, unit: '%', read: (v) => v.spo2, judge: (n) => band(n, n > 95, n >= 92, ['Normal', 'Slightly low', 'Low']), about: 'Oxygen carried by your blood. 96–100% is typical.' },
+  { label: 'Blood oxygen', icon: Droplets, unit: '%', read: (v) => v.spo2, judge: (n) => band(n, n > 95, n >= 92, ['Normal', 'Slightly low', 'Low']), about: 'Oxygen carried by your blood. 96 to 100% is typical.' },
   { label: 'Blood pressure', icon: GaugeIcon, unit: 'mmHg', read: (v) => v.bp_sys, show: (v) => `${v.bp_sys}/${v.bp_dia}`, judge: (n) => band(n, n <= 120, n <= 130, ['Normal', 'Elevated', 'High']), about: 'Pressure while the heart beats over pressure while it rests.' },
   { label: 'Body temperature', icon: Thermometer, unit: '°F', read: (v) => v.body_temp, judge: (n) => band(n, n <= 99, n <= 100.4, ['Normal', 'Warm', 'Fever']), about: 'Skin-estimated body temperature.' },
-  { label: 'Breathing rate', icon: Wind, unit: 'br/min', read: (v) => v.resp_rate, judge: (n) => band(n, n >= 12 && n <= 20, n >= 10 && n <= 24, ['Normal', 'Watch', 'Abnormal']), about: 'Breaths each minute. 12–20 is typical at rest.' },
+  { label: 'Breathing rate', icon: Wind, unit: 'br/min', read: (v) => v.resp_rate, judge: (n) => band(n, n >= 12 && n <= 20, n >= 10 && n <= 24, ['Normal', 'Watch', 'Abnormal']), about: 'Breaths each minute. 12 to 20 is typical at rest.' },
   { label: 'Heart rate variability', icon: Activity, unit: 'ms', read: (v) => v.hrv, judge: (n) => band(n, n >= 40, n >= 25, ['Good', 'Moderate', 'Low']), about: 'Variation between beats. Higher usually means better recovery.' },
   { label: 'Stress', icon: Zap, unit: '/100', read: (v) => v.stress, judge: (n) => band(n, n < 30, n < 55, ['Low', 'Moderate', 'High']), about: 'Estimated from heart rate and its variability.' },
 ]
@@ -63,7 +63,7 @@ export function VitalGrid({ vitals, state, className }: { vitals: Vitals | null;
       {VITALS.map((d, i) => {
         const n = vitals ? d.read(vitals) : null
         const [tone, word] = n == null ? (['dim', FEED[state === 'live' ? 'nosignal' : state].label] as Judged) : d.judge(Number(n))
-        const text = n == null ? (state === 'calculating' ? '…' : '--') : d.show ? d.show(vitals!) : String(n)
+        const text = n == null ? (state === 'calculating' ? '…' : 'No data') : d.show ? d.show(vitals!) : String(n)
         const expanded = open === d.label
         return (
           <motion.button key={d.label} type="button" layout aria-expanded={expanded} onClick={() => setOpen(expanded ? null : d.label)}
@@ -71,7 +71,7 @@ export function VitalGrid({ vitals, state, className }: { vitals: Vitals | null;
             className="glass flex cursor-pointer flex-col p-4 text-left">
             <span className="flex items-center justify-between gap-2"><d.icon className={cn('size-5', TONE_TEXT[tone])} />
               <span className={cn('text-[10.5px] font-bold tracking-wider uppercase', TONE_TEXT[tone])}>{word}</span></span>
-            <span className="mt-3 font-mono text-2xl font-bold sm:text-3xl">{text}<small className="ml-1 text-xs font-medium text-muted">{d.unit}</small></span>
+            <span className={cn('mt-3 flex flex-wrap items-baseline font-mono font-bold', n == null ? 'text-lg text-muted' : 'text-2xl sm:text-3xl')}>{text}<small className="ml-1 text-xs font-medium text-muted">{d.unit}</small></span>
             <span className="mt-1 text-xs text-muted">{d.label}</span>
             {expanded && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 border-t border-black/10 pt-2 text-xs leading-relaxed text-muted">{d.about}</motion.span>}
           </motion.button>

@@ -36,6 +36,9 @@ export function sessionsOf(messages: Message[]) {
   return sessions
 }
 
+/** Older stored messages contain long dashes; they are shown as ordinary punctuation. */
+const plain = (text: string) => text.replace(/\s*[—–]\s*/g, '. ')
+
 export function Chat({ patientId, as, className }: { patientId: string; as: 'patient' | 'support'; className?: string }) {
   const { data: messages, error } = useChat(patientId)
   const [draft, setDraft] = useState('')
@@ -98,7 +101,7 @@ export function Chat({ patientId, as, className }: { patientId: string; as: 'pat
           if (m.sender === 'system') {
             return (
               <p key={m.id} className="mx-auto w-fit max-w-[92%] rounded-full bg-sand/50 px-3 py-1.5 text-center text-[11.5px] text-bronze">
-                {map ? <a href={map} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 underline underline-offset-2"><MapPin className="size-3.5" />{m.body.replace(/\s*—\s*https:.*$/, '')}</a> : m.body}
+                {map ? <a href={map} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 underline underline-offset-2"><MapPin className="size-3.5" />{plain(m.body.replace(/\s*(—|Map:)\s*https:.*$/, ''))}</a> : plain(m.body)}
               </p>
             )
           }
@@ -125,7 +128,7 @@ export function Chat({ patientId, as, className }: { patientId: string; as: 'pat
           <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { upload(e.target.files?.[0]); e.target.value = '' }} />
           <LiquidButton variant="ghost" size="icon" aria-label="Share an image" onClick={() => file.current?.click()}><ImagePlus className="size-5" /></LiquidButton>
           {as === 'patient' && shown.length > 0 && (
-            <LiquidButton variant="ghost" size="icon" aria-label="Start a new conversation" onClick={() => actions.send(patientId, 'system', 'Session resolved — new chat started by patient')}>
+            <LiquidButton variant="ghost" size="icon" aria-label="Start a new conversation" onClick={() => actions.send(patientId, 'system', 'Session resolved. The patient started a new chat.')}>
               <Plus className="size-5" />
             </LiquidButton>
           )}

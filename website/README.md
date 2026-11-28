@@ -25,6 +25,15 @@ Open <http://localhost:3000>. Your computer's clock must be set automatically, o
 
 The first administrator is the address in `src/lib/roles.ts` (and in the migrations); change both to use your own.
 
+## Deploying (Vercel)
+
+1. In the Vercel project set **Root Directory** to `website`.
+2. Add the variables from `.env.example`. Use the **production** Clerk keys (`pk_live`, `sk_live`).
+3. In Clerk, on the **Production** instance, activate the Supabase integration; in Supabase, add that instance's domain under Authentication → Third-party auth.
+4. Apply the database changes first: `npx supabase db push`.
+5. Remove the sample patients if you do not want them live (commands at the top of `supabase/sample-activity.sql`).
+6. Merge into `main`; only that branch deploys.
+
 ## Working on it
 
 - Tests: `npm test` (runs the real migrations in an in-memory Postgres and checks who can do what).

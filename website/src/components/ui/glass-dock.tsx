@@ -1,7 +1,7 @@
 'use client'
 
 // The glass dock from the reference: lifting icons and a tooltip that slides between them.
-import { useState, type ComponentType } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { cn } from '@/lib/cn'
 
@@ -17,6 +17,20 @@ export interface DockItem {
 export function GlassDock({ items, className }: { items: DockItem[]; className?: string }) {
   const [hover, setHover] = useState<{ index: number; x: number } | null>(null)
   const [direction, setDirection] = useState(0)
+  const [away, setAway] = useState(false)
+
+  // gets out of the way while reading downwards, returns on the way up or at the end of the page
+  useEffect(() => {
+    let last = window.scrollY
+    const scroll = () => {
+      const y = window.scrollY
+      if (Math.abs(y - last) < 12) return
+      setAway(y > last && y > 120 && y + window.innerHeight < document.body.scrollHeight - 80)
+      last = y
+    }
+    window.addEventListener('scroll', scroll, { passive: true })
+    return () => window.removeEventListener('scroll', scroll)
+  }, [])
 
   const show = (index: number, el: HTMLElement) => {
     if (hover && index !== hover.index) setDirection(index > hover.index ? 1 : -1)
@@ -25,8 +39,8 @@ export function GlassDock({ items, className }: { items: DockItem[]; className?:
   const hide = () => { setHover(null); setDirection(0) }
 
   return (
-    <nav aria-label="Quick access" className={cn('fixed bottom-3 left-1/2 z-40 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 sm:bottom-5', className)}>
-      <div onPointerLeave={hide} className="relative flex items-center justify-center gap-0.5 rounded-2xl border border-beige/25 bg-night/90 px-1.5 py-2 shadow-2xl backdrop-blur-xl sm:gap-3 sm:px-5 sm:py-3">
+    <nav aria-label="Quick access" className={cn('fixed bottom-3 left-1/2 z-40 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 transition-transform duration-300 focus-within:translate-y-0 sm:bottom-5', away && 'translate-y-[160%]', className)}>
+      <div onPointerLeave={hide} className="relative flex items-center justify-center gap-0.5 rounded-2xl border border-beige/25 bg-night/95 px-1.5 py-2 shadow-2xl sm:gap-3 sm:px-5 sm:py-3">
         <AnimatePresence>
           {hover && items[hover.index] && (
             <motion.div initial={{ opacity: 0, scale: 0.92, y: 4, x: hover.x }} animate={{ opacity: 1, scale: 1, y: -50, x: hover.x }}

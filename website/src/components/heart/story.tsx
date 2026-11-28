@@ -39,8 +39,8 @@ const WIDE: Key[] = [
 ]
 // tall screens: the heart rests above the board
 const TALL: Partial<Key>[] = [
-  { size: 0.86, ox: 0, oy: 0.3 }, { size: 0.84, ox: 0, oy: 0.44 }, { size: 0.82, ox: 0, oy: 0.46 },
-  { size: 0.82, ox: 0, oy: 0.46 }, { size: 0.82, ox: 0, oy: 0.44 }, { size: 0.62, ox: 0, oy: 0.46 },
+  { size: 0.68, ox: 0, oy: 0.49 }, { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.68, ox: 0, oy: 0.44 },
+  { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.68, ox: 0, oy: 0.44 }, { size: 0.62, ox: 0, oy: 0.46 },
 ]
 
 const PARTS = [
@@ -88,7 +88,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const boards = [...sec.querySelectorAll<HTMLElement>('[data-chapter]')]
     let heart: Heart | null = null, alive = true, frame = 0, last = performance.now(), born = 0, time = 0
-    let coord = -1, shown = -1, attack = 0, focusAmount = 0, focusPart = -1
+    let coord = -1, shown = -1, attack = 0, focusAmount = 0, focusPart = -1, spent = 0, counted = 0
     const clock = rhythm()
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
 
@@ -129,6 +129,9 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
       if (nearest !== shown) { shown = nearest; setChapter(nearest) }
       layers.current.forEach((layer, k) => { if (layer && k) layer.style.opacity = String(smooth((coord - k + 0.8) / 0.6)) })
       if (!heart) return
+      // average real frame time, ignoring stalls and hidden tabs
+      if (now - born > 3000 && dt < 0.05) { spent += dt; counted++ }
+      if (counted === 90) { if (spent / counted > 0.021) heart.lighten(); spent = counted = 0 }
 
       const W = el.clientWidth, H = el.clientHeight, tall = H > W * 1.05
       const i = Math.min(N - 2, Math.floor(coord)), f = coord - i
@@ -162,9 +165,10 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
       const bgA = CHAPTERS[i].tint, bgB = CHAPTERS[i + 1].tint
       const state: HeartState = {
         spin: mix('spin') + sway, el: mix('el') + (still ? 0 : pointer.y * 0.06 * (1 - flat)),
-        size: mix('size'), ox: mix('ox'), oy: mix('oy') + (still ? 0 : Math.sin(time * 0.7) * 0.008),
+        // it eases forward as it fades in, rather than bursting together over the headline
+        size: mix('size') * (still ? 1 : 0.9 + 0.1 * smooth((now - born) / 1800)), ox: mix('ox'), oy: mix('oy') + (still ? 0 : Math.sin(time * 0.7) * 0.008),
         atria: squeeze.atria, ventricles: squeeze.ventricles, time,
-        assemble: still ? 1 : smooth((now - born) / 2200),
+        assemble: 1,
         toLine, toLogo, xray: mix('xray'), arteries: mix('arteries'), attack: attack * attacking,
         focus: focusPart, focusAmount,
         tint: [0, 1, 2].map((c) => bgA[c] + (bgB[c] - bgA[c]) * e) as [number, number, number],
@@ -222,7 +226,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
         )}
         <nav aria-label="Story sections" className={cn('absolute top-1/2 right-4 z-10 hidden -translate-y-1/2 flex-col items-end gap-1 transition-colors lg:flex', dark ? 'text-card' : 'text-ink')}>
           {CHAPTERS.map((c, i) => (
-            <button key={c.id} type="button" onClick={() => goTo(c.id)} aria-current={chapter === i ? 'step' : undefined} aria-label={c.name} className="group flex h-7 cursor-pointer items-center gap-2.5">
+            <button key={c.id} type="button" onClick={() => goTo(c.id)} aria-current={chapter === i ? 'step' : undefined} aria-label={c.name} className="group flex h-9 cursor-pointer items-center gap-2.5">
               <span className="translate-x-1 text-[10px] font-bold tracking-[0.2em] uppercase opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:opacity-100">{c.name}</span>
               <span className={cn('block h-[3px] rounded-full transition-all duration-500', chapter === i ? 'w-8 bg-red' : 'w-3.5 bg-current opacity-45')} />
             </button>
@@ -233,13 +237,13 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 
       <div className="pointer-events-none relative z-10 -mt-[100svh]">
         {/* welcome */}
-        <Chapter id="welcome" width="max-w-[660px]" className="items-end pb-[7svh] lg:items-center lg:pb-0">
+        <Chapter id="welcome" width="max-w-[660px]" className="!pt-[40svh] pb-[5svh] lg:items-center lg:!pt-24 lg:pb-0">
           <div className="text-card">
             <p className="text-xs font-bold tracking-[0.28em] text-mint uppercase">Heart monitoring for patients and care teams</p>
             <h1 className="mt-3 text-[clamp(2.4rem,min(4.9vw,8.6svh),4.6rem)] leading-[1] font-extrabold">Your heart is talking. <span className="text-beige">Guardian Pulse listens.</span></h1>
             <p className="mt-4 max-w-md text-base leading-relaxed text-beige/90 sm:text-lg">It follows your rhythm and vital signs, tells your care team when something is wrong, and brings help with one tap.</p>
             <div className="mt-4 h-8" aria-label="Monitor, detect, alert, respond"><FlipFadeText className="!justify-start" words={['MONITOR', 'DETECT', 'ALERT', 'RESPOND']} interval={2400} staggerDelay={0.05} textClassName="text-lg sm:text-2xl tracking-[0.32em] text-mint" /></div>
-            <div className="pointer-events-auto mt-6 flex flex-wrap gap-3">
+            <div className="pointer-events-auto mt-6 flex flex-wrap gap-3 max-sm:flex-col">
               <LiquidButton variant="beige" size="lg" onClick={onEnter}><LogIn className="size-5" />{enterLabel}</LiquidButton>
               <LiquidButton variant="outline" size="lg" onClick={() => goTo('listen')}><ArrowDown className="size-5" />See how it works</LiquidButton>
             </div>
@@ -253,7 +257,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
             <EcgTrace state="live" bpm={68} dark className="!h-20" />
             <div>
               <p className="mb-2 text-xs font-bold tracking-widest text-beige uppercase">Tap a part of the heart</p>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 {PARTS.map((p, i) => <Chip key={p.id} on={part === i} onClick={() => setPart(i)}>{p.label}</Chip>)}
               </div>
               <div className="mt-3 min-h-[3.4rem]" aria-live="polite">
@@ -279,7 +283,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
             <EcgTrace state="live" bpm={rate} className="!h-20" />
             <input type="range" min={35} max={180} value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Heart rate in beats per minute"
               className="h-11 w-full cursor-pointer accent-green" />
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               {PRESETS.map(([label, bpm]) => <Chip key={label} light on={rate === bpm} onClick={() => setRate(bpm)}>{label}</Chip>)}
             </div>
             <p className={cn('flex items-start gap-2.5 rounded-2xl p-3 text-sm font-semibold transition-colors', verdict === 'critical' ? 'bg-red/12 text-blood' : 'bg-card/70 text-ink')}>
@@ -322,7 +326,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
           <div className="text-center text-ink">
             <h2 className="text-[clamp(2.2rem,5.6vw,4.6rem)] leading-[0.98] font-extrabold">Stay close to <span className="text-green">every beat.</span></h2>
             <p className="mx-auto mt-3 max-w-lg text-muted">Choose how you use Guardian Pulse.</p>
-            <div className="pointer-events-auto mt-5 flex flex-wrap justify-center gap-3">
+            <div className="pointer-events-auto mt-5 flex flex-wrap justify-center gap-3 max-sm:mx-auto max-sm:max-w-xs max-sm:flex-col">
               <LiquidButton variant="solid" size="lg" onClick={onEnter}><LogIn className="size-5" />{enterLabel}</LiquidButton>
               <LiquidButton size="lg" onClick={() => goTo('panels')}><LayoutGrid className="size-5" />See the panels</LiquidButton>
             </div>
@@ -333,10 +337,13 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
   )
 }
 
-/** One screen of the story. Its middle is the point the heart settles on. */
+/**
+ * One screen of the story; its middle is the point the heart settles on.
+ * On phones a board starts below the heart and slides up over it as you read on.
+ */
 function Chapter({ id, side = 'left', width = 'max-w-[500px]', className, children }: { id: string; side?: 'left' | 'right' | 'center'; width?: string; className?: string; children: ReactNode }) {
   return (
-    <div id={id} data-chapter className={cn('flex min-h-[100svh] items-end px-4 pt-24 pb-6 sm:px-8 lg:items-center lg:px-[6vw] lg:pb-10',
+    <div id={id} data-chapter className={cn('flex min-h-[100svh] items-end px-4 pt-[46svh] pb-6 sm:px-8 lg:items-center lg:px-[6vw] lg:pt-24 lg:pb-10',
       side === 'right' ? 'justify-center lg:justify-end lg:pr-[7vw]' : side === 'center' ? 'justify-center' : 'justify-center lg:justify-start', className)}>
       <div className={cn('w-full', width)}>{children}</div>
     </div>

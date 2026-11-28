@@ -23,7 +23,14 @@ export interface Vitals {
   gait_stability: number | null; panic_score: number | null; updated_at: string
 }
 export type Patient = Profile & { vitals: Vitals | null }
-export interface Reading { id: number; recorded_at: string; bpm: number }
+export interface Reading {
+  id: number
+  patient_id?: string
+  recorded_at: string
+  bpm: number
+  rr_intervals?: number[] | null
+  is_anomaly?: boolean
+}
 export type AlertType = 'cardiac' | 'seizure' | 'panic' | 'parkinson' | 'ptsd' | 'support_request' | 'emergency_sos' | 'general'
 export interface Alert {
   id: string; patient_id: string; type: AlertType; status: 'active' | 'resolved'
@@ -44,6 +51,16 @@ export interface AuditEntry {
 }
 export interface Note { id: number; author_id: string; author_name: string | null; note: string; created_at: string }
 export interface Medication { id: number; name: string; dosage: string | null; time_of_day: string | null; last_taken_on: string | null }
+
+export interface CareDoctor { doctor_id: string; name: string; email: string | null; avatar_url: string | null; since: string }
+export interface Invite { id: number; doctor_id: string; patient_email: string; status: 'pending' | 'accepted' | 'declined' | 'cancelled'; created_at: string }
+export interface MyInvite { id: number; doctor_name: string; doctor_email: string | null; created_at: string }
+export interface Contact { id: number; patient_id: string; name: string; relation: string | null; phone: string; priority: number }
+export interface Device { id: number; patient_id: string; name: string; created_at: string; last_seen_at: string | null; revoked_at: string | null }
+export interface Told {
+  id: number; alert_id: string; patient_id: string; channel: 'app' | 'call' | 'sms'; audience: 'doctor' | 'admin' | 'contact'; name: string
+  phone: string | null; status: 'queued' | 'sending' | 'sent' | 'failed' | 'not_connected'; detail: string | null; created_at: string
+}
 
 // ─── client ────────────────────────────────────────────────────────────────
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -104,7 +121,7 @@ export function useLive<T>(key: string | null, load: (db: SupabaseClient) => Pro
     }
     channel.subscribe()
     // safety net if the socket drops
-    const poll = setInterval(() => { if (!document.hidden) soon() }, 20_000)
+    const poll = setInterval(() => { if (!document.hidden) soon() }, 8_000)
     document.addEventListener('visibilitychange', soon)
     return () => {
       alive = false
@@ -162,11 +179,18 @@ export function useAlerts(patientId?: string) {
 
 export function useReadings(patientId: string | undefined, hours: number) {
   return useLive(patientId ? `ecg:${patientId}:${hours}` : null, async (db) => {
-    const since = new Date(Date.now() - hours * 3_600_000).toISOString()
-    const rows = must<Reading[]>(await db.from('ecg_readings').select('id, recorded_at, bpm')
-      .eq('patient_id', patientId!).gte('recorded_at', since).order('recorded_at', { ascending: false }).limit(1000))
-    return rows.reverse()
+    const rows = must<Reading[] | null>(await db.rpc('patient_sampled_readings', { p_patient: patientId!, p_hours: hours }))
+    return rows ?? []
   }, [own('ecg_readings', patientId ?? '')])
+}
+
+export function useCohortReadings(patientIds: string[], hours: number) {
+  const signature = patientIds.length ? `${patientIds.length}:${patientIds[0]}:${patientIds[patientIds.length - 1]}` : ''
+  const key = signature ? `cohort:${signature}:${hours}` : null
+  return useLive(key, async (db) => {
+    const rows = must<Reading[] | null>(await db.rpc('cohort_variability_readings', { p_hours: hours }))
+    return rows ?? []
+  }, ['doctor_assignments'])
 }
 
 export function useChat(patientId: string | undefined) {
@@ -208,6 +232,20 @@ export const useNotes = (patientId: string) => useLive(`notes:${patientId}`, asy
 export const useMedications = (patientId: string | undefined) => useLive(patientId ? `meds:${patientId}` : null, async (db) =>
   must<Medication[]>(await db.from('medications').select('*').eq('patient_id', patientId!).order('time_of_day')), [own('medications', patientId ?? '')])
 
+export const useCareTeam = () => useLive('care-team', async (db) =>
+  must<CareDoctor[]>(await db.rpc('my_care_team')), ['doctor_assignments'])
+export const useMyInvites = () => useLive('my-invites', async (db) => must<MyInvite[]>(await db.rpc('my_invites')), ['care_invites'])
+export const useInvites = () => useLive('invites', async (db) =>
+  must<Invite[]>(await db.from('care_invites').select('*').order('created_at', { ascending: false }).limit(100)), ['care_invites'])
+export const useContacts = (patientId: string) => useLive(`contacts:${patientId}`, async (db) =>
+  must<Contact[]>(await db.from('emergency_contacts').select('*').eq('patient_id', patientId).order('priority').order('id')), [own('emergency_contacts', patientId)])
+export const useDevices = (patientId: string) => useLive(`devices:${patientId}`, async (db) =>
+  must<Device[]>(await db.from('devices').select('id, patient_id, name, created_at, last_seen_at, revoked_at').eq('patient_id', patientId)
+    .is('revoked_at', null).order('created_at')), [own('devices', patientId)])
+/** Who was told about this patient's recent emergencies. */
+export const useTold = (patientId: string) => useLive(`told:${patientId}`, async (db) =>
+  must<Told[]>(await db.from('notifications').select('*').eq('patient_id', patientId).order('id', { ascending: false }).limit(120)), [own('notifications', patientId)])
+
 // ─── actions ───────────────────────────────────────────────────────────────
 /** Run a change, tell the user what happened, and never fail silently. */
 export async function act(work: () => PromiseLike<{ error: { message: string } | null }>, done?: string) {
@@ -231,6 +269,27 @@ export const actions = {
   resolveAlert: (id: string) => act(() => supabase().rpc('resolve_alert', { p_alert: id }), 'Marked safe'),
   endSupport: (id: string) => act(() => supabase().rpc('end_support', { p_patient: id }), 'Support session resolved'),
   requestHelp: (kind: 'support_request' | 'emergency_sos') => act(() => supabase().rpc('create_help_request', { p_kind: kind })),
+  cancelMyAlert: (id: string) => act(() => supabase().rpc('cancel_my_alert', { p_alert: id }), 'Marked safe'),
+  /** asks the server to place the calls and texts queued for an alert */
+  dispatchAlert: (alertId: string) =>
+    fetch('/api/emergency/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ alertId }) }).catch(() => null),
+  chooseDoctor: (email: string) => act(() => supabase().rpc('choose_doctor', { p_email: email }), 'Doctor added to your care team'),
+  removeDoctor: (id: string) => act(() => supabase().rpc('remove_doctor', { p_doctor: id }), 'Doctor removed'),
+  invitePatient: (email: string) => act(() => supabase().rpc('invite_patient', { p_email: email }), 'Invitation ready'),
+  answerInvite: (id: number, yes: boolean) => act(() => supabase().rpc('answer_invite', { p_id: id, p_accept: yes }), yes ? 'Doctor added to your care team' : 'Invitation declined'),
+  cancelInvite: (id: number) => act(() => supabase().rpc('cancel_invite', { p_id: id }), 'Invitation withdrawn'),
+  addContact: (patientId: string, c: { name: string; relation: string; phone: string; priority: number }) =>
+    act(() => supabase().from('emergency_contacts').insert({ ...c, patient_id: patientId }), 'Contact saved'),
+  removeContact: (id: number) => act(() => supabase().from('emergency_contacts').delete().eq('id', id), 'Contact removed'),
+  /** returns the new key, which cannot be shown again */
+  createDevice: async (patientId: string, name: string) => {
+    const { data, error } = await supabase().rpc('create_device', { p_patient: patientId, p_name: name })
+    if (error) toast.error(error.message)
+    return error ? null : (data as string)
+  },
+  revokeDevice: (id: number) => act(() => supabase().rpc('revoke_device', { p_id: id }), 'Device removed'),
+  updateProfile: (id: string, name: string, phone: string) =>
+    act(() => supabase().rpc('admin_update_profile', { p_user: id, p_name: name, p_phone: phone }), 'Details saved'),
   reviewRequest: (id: string, ok: boolean) =>
     act(() => supabase().rpc('review_request', { p_user: id, p_approve: ok }), ok ? 'Access approved' : 'Request declined'),
   setRole: (id: string, role: Role) => act(() => supabase().rpc('set_role', { p_user: id, p_role: role }), 'Access updated'),

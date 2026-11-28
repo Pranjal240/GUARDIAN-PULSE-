@@ -4,6 +4,7 @@
 import { useRouter } from 'next/navigation'
 import { AnimatePresence } from 'framer-motion'
 import { CheckCircle2, ChevronRight, HeartPulse, Phone, Search, ShieldCheck, Siren, Users } from 'lucide-react'
+import ActivityFeed from '@/components/activity'
 import { ALERT } from '@/components/alert-meta'
 import { EcgTrace } from '@/components/ecg-trace'
 import { AlertRow, ago } from '@/components/staff/parts'
@@ -15,6 +16,7 @@ import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { cn } from '@/lib/cn'
 import { actions, useAlerts, usePatients, useRequests } from '@/lib/data'
+import { byOrder, isActiveNow } from '@/lib/order'
 import { countByDay } from '@/lib/vitals'
 
 const PILL = { green: 'bg-green/12 text-green', beige: 'bg-[#efdcb2] text-bronze', red: 'bg-red/12 text-red', dim: 'bg-black/[0.06] text-muted', ink: 'bg-night text-card' }
@@ -45,6 +47,8 @@ export default function Overview() {
   const rank = (f: (typeof feeds)[number]) => (f.state === 'live' ? (bpmTone(f.vitals?.bpm, f.p) === 'red' ? 0 : 1) : f.p.needs_support ? 2 : 3)
   const ordered = [...feeds].sort((a, b) => rank(a) - rank(b))
   const watch = ordered.find((f) => f.state === 'live') ?? ordered[0]
+  // the list shows who is using the app now first
+  const people = [...feeds].sort(byOrder('active', now, (f) => f.p, rank))
   const week = countByDay(alerts ?? [], 7, new Date(now))
   const queue = [...active, ...resolved].slice(0, 5)
 
@@ -90,11 +94,11 @@ export default function Overview() {
           <Head title={admin ? 'Patients' : 'My patients'}><LiquidButton size="sm" onClick={() => openSearch()}><Search className="size-3.5" />Find</LiquidButton></Head>
           {!patients ? <Loading /> : patients.length === 0 ? <Empty icon={Users} title="No patients yet" text={admin ? undefined : 'An administrator assigns patients to you.'} /> : (
             <ul className="space-y-1">
-              {ordered.slice(0, 6).map(({ p, state, vitals }) => (
+              {people.slice(0, 6).map(({ p, state, vitals }) => (
                 <li key={p.id}>
                   <button type="button" onClick={() => openPatient(p.id)} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-1.5 text-left transition-colors hover:bg-sand/40">
                     <Avatar name={p.name} url={p.avatar_url} size={38} />
-                    <span className="min-w-0 flex-1"><b className="block truncate text-sm">{p.name}</b><span className="block truncate text-xs text-muted">{p.needs_support ? 'Asking for support' : `Seen ${ago(p.last_active, now)}`}</span></span>
+                    <span className="min-w-0 flex-1"><b className="block truncate text-sm">{p.name}</b><span className="block truncate text-xs text-muted">{p.needs_support ? 'Asking for support' : isActiveNow(p, now) ? 'Active now' : `Seen ${ago(p.last_active, now)}`}</span></span>
                     <span className={cn('rounded-lg px-2 py-1 font-mono text-xs font-bold whitespace-nowrap', PILL[vitals ? bpmTone(vitals.bpm, p) : FEED[state].tone])}>{vitals?.bpm ?? FEED[state].label}</span>
                   </button>
                 </li>
@@ -106,7 +110,7 @@ export default function Overview() {
         <section className="swirl rounded-[24px] p-4 sm:p-5">
           <p className="text-[19px] font-semibold">Live monitor</p>
           <p className="truncate text-xs text-beige">{watch?.state === 'live' ? watch.p.name : 'No monitor is live right now'}</p>
-          <p className="mt-3 font-display text-[44px] leading-none font-bold">{watch?.vitals?.bpm ?? '--'}<span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
+          <p className="mt-3 font-display text-[44px] leading-none font-bold">{watch?.vitals?.bpm ?? 'Off'}<span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
           <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} className="mt-3 !h-20" />
           <LiquidButton variant="beige" size="sm" className="mt-3 w-full" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
         </section>
@@ -118,6 +122,8 @@ export default function Overview() {
           <div className="space-y-2"><AnimatePresence initial={false}>{queue.map((a, i) => <AlertRow key={a.id} alert={a} index={i} />)}</AnimatePresence></div>
         )}
       </Card>
+
+      <ActivityFeed className="[grid-area:af]" />
 
       <Card delay={0.25} className="flex flex-col [grid-area:mc]">
         <Head title="Monitoring coverage" sub={`${patients?.length ?? 0} patients`} />

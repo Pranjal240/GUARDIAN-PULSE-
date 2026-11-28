@@ -3,12 +3,15 @@
 import { UserButton } from '@clerk/nextjs'
 import Image from 'next/image'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, Check, Droplets, Gauge as GaugeIcon, HeartPulse, LifeBuoy, MessageSquare, Phone, Pill, PowerOff, Save, Settings, Shield, Siren, Wind, X } from 'lucide-react'
+import { Activity, Check, Cpu, Droplets, Gauge as GaugeIcon, HeartPulse, LifeBuoy, MessageSquare, Phone, Pill, PowerOff, Save, Shield, Siren, Stethoscope, UserRound, Wind, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { CameraBroadcast } from '@/components/camera'
+import { CareTeam, Contacts, Devices } from '@/components/care'
+import { EmergencyCenter, ReadyCheck, shareLocation } from '@/components/emergency'
 import { Chat } from '@/components/chat'
 import PanelSwitch from '@/components/panel-switch'
+import MobileNav from '@/components/mobile-nav'
+import ProfilePhoto from '@/components/profile-photo'
 import SetupScreen from '@/components/setup-help'
 import { EcgTrace } from '@/components/ecg-trace'
 import { Gauge, Trend } from '@/components/ui/charts'
@@ -24,7 +27,7 @@ import { actions, supabase, useAlerts, useMe, useMedications, useReadings, type 
 import { bpmStatus } from '@/lib/vitals'
 
 const TIPS = [
-  { icon: Droplets, tip: 'Stay hydrated — aim for about 8 glasses of water today.' },
+  { icon: Droplets, tip: 'Stay hydrated: aim for about 8 glasses of water today.' },
   { icon: Shield, tip: 'Keep your Guardian Pulse device charged above 20% for uninterrupted monitoring.' },
   { icon: Wind, tip: 'Five minutes of slow breathing can bring your stress and panic scores down.' },
   { icon: GaugeIcon, tip: 'Change posture gradually; sudden movements affect balance.' },
@@ -37,22 +40,6 @@ export default function PatientPage() {
   if (error || me === null) return <SetupScreen error={error} />
   if (!me) return <EcgLoader note="Opening your health panel" />
   return <Panel me={me} />
-}
-
-/** Posts the patient's position to the chat so the care team can find them. */
-function shareLocation(id: string, emergency: boolean) {
-  const prefix = emergency ? '🚨📍 EMERGENCY LOCATION: ' : '📍 Patient location: '
-  const failed = (why: string) => actions.send(id, 'system', `${prefix}${why} Please contact the patient directly.`)
-  if (!navigator.geolocation) return void failed('This browser cannot share location.')
-  navigator.geolocation.getCurrentPosition(
-    ({ coords }) => {
-      const lat = coords.latitude, lng = coords.longitude
-      actions.send(id, 'system', `${prefix}${lat.toFixed(6)}, ${lng.toFixed(6)} — https://www.google.com/maps?q=${lat},${lng}`)
-      actions.updateMe({ last_location: { lat, lng, updatedAt: Date.now() } })
-    },
-    () => failed('Location access was not given.'),
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
-  )
 }
 
 function Panel({ me }: { me: Patient }) {
@@ -69,9 +56,13 @@ function Panel({ me }: { me: Patient }) {
 
   // presence, so the care team can see who has the panel open
   useEffect(() => {
-    const beat = () => { if (!document.hidden) supabase().from('profiles').update({ last_active: new Date().toISOString() }).eq('id', me.id).then() }
+    const beat = async () => {
+      if (document.hidden) return
+      await supabase().from('profiles').update({ last_active: new Date().toISOString() }).eq('id', me.id)
+      fetch('/api/telemetry/tick', { method: 'POST' }).catch(() => null)
+    }
     beat()
-    const t = setInterval(beat, 60_000)
+    const t = setInterval(beat, 20_000)
     return () => clearInterval(t)
   }, [me.id])
 
@@ -82,31 +73,32 @@ function Panel({ me }: { me: Patient }) {
     const ok = await actions.requestHelp(kind)
     setSending(false)
     if (!ok) { if (sos) toast.error('SOS did not send. Call 112 now.', { duration: 8000 }); return }
-    shareLocation(me.id, sos)
-    if (sos) setCamera(true)
-    toast.success(sos ? 'Emergency SOS sent to your care team' : 'Support requested — your care team has been told', { duration: 5000 })
-    go('chat')
+    // an SOS is handled by the emergency centre (camera, location, calls), as any alarm is
+    if (!sos) shareLocation(me.id, false)
+    toast.success(sos ? 'Emergency SOS sent to your care team' : 'Support requested. Your care team has been told.', { duration: 5000 })
+    go(sos ? 'top' : 'chat')
   }
 
   return (
     <div className="relative min-h-screen overflow-x-clip pb-28">
       <div className="pointer-events-none fixed inset-0 -z-10"><PerspectiveGrid className="h-full" gridSize={34} /><div className="aurora absolute inset-0" /></div>
 
-      <header className="sticky top-0 z-30 px-3 pt-3">
-        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full py-2 pr-3 pl-2">
+      <header className="sticky top-0 z-30 px-3 pt-3 max-sm:px-0 max-sm:pt-0">
+        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full py-2 pr-3 pl-2 max-sm:!rounded-t-none max-sm:!rounded-b-[28px] max-sm:pl-3">
           <span className="grid size-10 place-items-center overflow-hidden rounded-full bg-[#f4eee2]"><Image src="/logo/mark.png" alt="Guardian Pulse" width={38} height={38} /></span>
           <div className="min-w-0 flex-1">
-            <p className="truncate font-display font-bold text-bronze">Guardian Pulse</p>
+            <p className="truncate font-display font-extrabold">Guardian <span className="text-green">Pulse</span></p>
             <p className="truncate text-xs text-muted">{new Date(now).toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>
           </div>
-          <Badge tone={FEED[state].tone} live={state === 'live' || state === 'calculating'}>{state === 'live' ? 'Monitoring' : state === 'off' ? 'Monitoring paused' : FEED[state].label}</Badge>
-          <PanelSwitch role={me.role} current="patient" className="hidden sm:grid" />
-          <UserButton />
+          <span className="hidden shrink-0 md:block"><Badge tone={FEED[state].tone} live={state === 'live' || state === 'calculating'}>{state === 'live' ? 'Monitoring' : state === 'off' ? 'Monitoring paused' : FEED[state].label}</Badge></span>
+          <span className="hidden shrink-0 sm:block"><PanelSwitch role={me.role} current="patient" /></span>
+          <span className="flex size-10 shrink-0 items-center justify-center"><UserButton /></span>
         </div>
-        <PanelSwitch role={me.role} current="patient" className="mx-auto mt-2 max-w-7xl !bg-card shadow-sm sm:hidden" />
       </header>
+      <div className="mx-auto max-w-7xl px-3 pt-2 empty:hidden sm:hidden"><PanelSwitch role={me.role} current="patient" className="!bg-card shadow-sm" /></div>
 
       <main id="top" className="mx-auto max-w-7xl space-y-4 px-3 pt-5">
+        <EmergencyCenter me={me} camera={camera} setCamera={setCamera} />
         <AnimatePresence>
           {(state === 'off' || state === 'nosignal') && (
             <motion.div role="status" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
@@ -124,17 +116,17 @@ function Panel({ me }: { me: Patient }) {
 
         <div className="flex flex-wrap items-end justify-between gap-3">
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
-            <h1 className="text-3xl font-bold sm:text-5xl">Hello, <span className="text-bronze">{me.name.split(' ')[0]}</span></h1>
+            <h1 className="text-3xl font-bold sm:text-5xl">Hello, <span className="text-green">{me.name.split(' ')[0]}</span></h1>
             <p className="mt-1 text-sm text-muted">{state === 'live' ? 'Your vitals are updating live.' : 'Your health panel is ready.'}</p>
           </motion.div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-3 max-sm:[&>*]:h-14">
             <LiquidButton disabled={sending} onClick={() => ask('support_request')}><LifeBuoy className="size-4" />Support</LiquidButton>
             <LiquidButton variant="destructive" size="lg" disabled={sending} onClick={() => ask('emergency_sos')} className="!bg-red" textColor="#ffffff" fillColor="#8f2424" activeTextColor="#ffffff"><Siren className="size-5" />Emergency SOS</LiquidButton>
           </div>
         </div>
 
         <div id="vitals" className="grid scroll-mt-24 gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-          <Card className="flex flex-col items-center justify-center">
+          <Card className="beige-card flex flex-col items-center justify-center">
             <Gauge value={bpm} min={40} max={160} unit="beats per minute" caption="Heart rate" tone={tone} />
             <Badge tone={tone} live={!!bpm}>{status}</Badge>
           </Card>
@@ -146,7 +138,7 @@ function Panel({ me }: { me: Patient }) {
             <Head title="Heart rhythm" sub="Moving strip drawn from your current heart rate">
               <Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
             </Head>
-            <EcgTrace state={state} bpm={bpm} className="h-40" />
+            <EcgTrace dark state={state} bpm={bpm} className="!h-40" />
             <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Heart rate history</h3>
               <Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1 hour' }, { id: '24', label: '24 hours' }, { id: '168', label: '7 days' }]} />
@@ -156,7 +148,7 @@ function Panel({ me }: { me: Patient }) {
           <Card delay={0.05}><Head title="Health analysis" sub="Current scores" /><Diagnostics vitals={vitals} /></Card>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="defer grid gap-4 lg:grid-cols-3">
           <Medications patientId={me.id} />
           <Tips />
           <Card delay={0.1}>
@@ -176,24 +168,45 @@ function Panel({ me }: { me: Patient }) {
           </Card>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          <Card className="flex h-[560px] flex-col scroll-mt-24" id="chat">
+        <div className="defer grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <Card className="flex h-[560px] flex-col scroll-mt-24 max-sm:h-[70svh]" id="chat">
             <Head title="Care team chat" sub="Messages reach the team instantly" />
             <Chat patientId={me.id} as="patient" className="flex-1" />
           </Card>
           <Contact me={me} onCamera={() => setCamera(true)} />
         </div>
+
+        <div className="defer grid items-start gap-4 lg:grid-cols-3">
+          <Card id="team" className="scroll-mt-24"><CareTeam /></Card>
+          <Card id="contacts" delay={0.05} className="scroll-mt-24"><Contacts patientId={me.id} editable /><ReadyCheck /></Card>
+          <Card id="device" delay={0.1} className="scroll-mt-24"><Devices patientId={me.id} editable /></Card>
+        </div>
       </main>
 
-      <AnimatePresence>{camera && <CameraBroadcast patientId={me.id} onClose={() => setCamera(false)} />}</AnimatePresence>
+      <MobileNav className="lg:hidden"
+        tabs={[
+          { title: 'Vitals', icon: HeartPulse, onClick: () => go('vitals') },
+          { title: 'Rhythm', icon: Activity, onClick: () => go('ecg') },
+          { title: 'SOS', icon: Siren, danger: true, onClick: () => ask('emergency_sos') },
+          { title: 'Chat', icon: MessageSquare, onClick: () => go('chat') },
+        ]}
+        more={[
+          { title: 'Care team', icon: Stethoscope, onClick: () => go('team') },
+          { title: 'Contacts', icon: Phone, onClick: () => go('contacts') },
+          { title: 'Medical kit', icon: Cpu, onClick: () => go('device') },
+          { title: 'Medication', icon: Pill, onClick: () => go('meds') },
+          { title: 'My details', icon: UserRound, onClick: () => go('details') },
+          { title: 'Support', icon: LifeBuoy, onClick: () => ask('support_request') },
+        ]} />
 
-      <GlassDock items={[
+      <GlassDock className="hidden lg:block" items={[
         { title: 'Emergency SOS', icon: Siren, danger: true, onClick: () => ask('emergency_sos') },
         { title: 'Care team chat', icon: MessageSquare, onClick: () => go('chat') },
         { title: 'Vitals', icon: HeartPulse, onClick: () => go('vitals') },
         { title: 'Heart rhythm', icon: Activity, onClick: () => go('ecg') },
-        { title: 'Medication', icon: Pill, onClick: () => go('meds') },
-        { title: 'My details', icon: Settings, onClick: () => go('details') },
+        { title: 'Care team', icon: Stethoscope, onClick: () => go('team') },
+        { title: 'Emergency contacts', icon: Phone, onClick: () => go('contacts') },
+        { title: 'Medical kit', icon: Cpu, onClick: () => go('device') },
       ]} />
     </div>
   )
@@ -235,7 +248,7 @@ function Tips() {
           {shown.map((t) => (
             <motion.li key={t.i} layout exit={{ opacity: 0, x: 40 }} className="well flex items-start gap-3 p-3">
               <t.icon className="mt-0.5 size-4 shrink-0 text-green" /><p className="flex-1 text-sm leading-snug">{t.tip}</p>
-              <LiquidButton variant="ghost" size="icon" className="!size-7 !min-h-7" aria-label="Dismiss tip" onClick={() => setHidden((h) => [...h, t.i])}><X className="size-3.5" /></LiquidButton>
+              <LiquidButton variant="ghost" size="icon" className="!size-9 !min-h-9" aria-label="Dismiss tip" onClick={() => setHidden((h) => [...h, t.i])}><X className="size-3.5" /></LiquidButton>
             </motion.li>
           ))}
         </AnimatePresence>
@@ -247,22 +260,22 @@ function Tips() {
 
 function Contact({ me, onCamera }: { me: Patient; onCamera: () => void }) {
   const [phone, setPhone] = useState(me.phone ?? '')
-  const [emergency, setEmergency] = useState(me.emergency_contact ?? '')
   const [busy, setBusy] = useState(false)
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    await actions.updateMe({ phone: phone.trim(), emergency_contact: emergency.trim() }, 'Details saved')
+    await actions.updateMe({ phone: phone.trim() }, 'Details saved')
     setBusy(false)
   }
   return (
     <Card id="details" delay={0.05} className="scroll-mt-24">
-      <Head title="My details" sub={me.email ?? undefined} />
+      <div className="mb-4 flex items-center gap-3">
+        <ProfilePhoto size={64} />
+        <div className="min-w-0"><h2 className="text-[19px] font-semibold">My details</h2><p className="truncate text-[13px] text-muted">{me.email}</p><p className="text-[11px] text-muted">Tap the photo to change it</p></div>
+      </div>
       <form onSubmit={save} className="space-y-3">
         <label className="block text-xs font-semibold text-muted">Phone number
           <input className="field mt-1.5" type="tel" autoComplete="tel" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 …" /></label>
-        <label className="block text-xs font-semibold text-muted">Emergency contact
-          <input className="field mt-1.5" maxLength={120} value={emergency} onChange={(e) => setEmergency(e.target.value)} placeholder="Name and phone number" /></label>
         <LiquidButton type="submit" variant="solid" disabled={busy} className="w-full"><Save className="size-4" />Save details</LiquidButton>
       </form>
       <div className="mt-5 space-y-2 border-t border-black/10 pt-4">

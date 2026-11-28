@@ -30,11 +30,22 @@ export interface HeartState {
 export interface Heart {
   info: HeartInfo
   resize: () => void
+  /** render at a lower resolution, for graphics chips that cannot hold the frame rate */
+  lighten: () => void
   draw: (s: HeartState) => void
   /** where a model point lands on the canvas in CSS pixels, and whether it faces the viewer */
   project: (p: V3) => { x: number; y: number; front: boolean }
   destroy: () => void
 }
+
+// slow-changing colour variation is worked out per vertex, so each pixel pays for less
+const NOISE = `float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+`
 
 const VERT = `#version 300 es
 precision highp float;
@@ -51,7 +62,8 @@ uniform float uAtria, uVent, uTime, uAssemble, uToLine, uToLogo, uAttack, uPoint
 out vec3 vN, vW, vObj;
 flat out float vPart;
 out float vStarved, vRand, vGone;
-float stage(float t, float r) { return smoothstep(0.0, 1.0, clamp(t * 1.7 - r * 0.7, 0.0, 1.0)); }
+out vec2 vTone;
+${NOISE}float stage(float t, float r) { return smoothstep(0.0, 1.0, clamp(t * 1.7 - r * 0.7, 0.0, 1.0)); }
 void main() {
   vec3 p = aPos;
   float part = aInfo.x, starved = aInfo.y, r = aInfo.z;
@@ -86,6 +98,7 @@ void main() {
   }
   vGone = clamp(max(max(l, g), 1.0 - a), 0.0, 1.0);
   vW = w; vN = mat3(uModel) * aNrm; vObj = aPos; vPart = part; vStarved = starved; vRand = r;
+  vTone = vec2(noise(aPos * 3.4), noise(aPos * 9.0 + 3.0) * 0.72 + noise(aPos * 24.0) * 0.28);
   gl_Position = uVP * vec4(w, 1.0);
   gl_Position.xy += uOffset * gl_Position.w;
   gl_PointSize = uPoint > 0.5 ? min(uPointScale * (0.55 + 0.9 * r) / max(gl_Position.w, 1.0), uPointScale * 0.3) : 1.0;
@@ -98,14 +111,9 @@ uniform float uAlpha, uAttack, uArteries, uTime, uFocus, uFocusAmount, uPoint, u
 in vec3 vN, vW, vObj;
 flat in float vPart;
 in float vStarved, vRand, vGone;
+in vec2 vTone;
 out vec4 color;
-float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float noise(vec3 x) {
-  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
-vec3 tissue(int part) {
+${NOISE}vec3 tissue(int part) {
   if (part <= 3) return vec3(0.84, 0.68, 0.53);
   if (part == 4) return vec3(0.52, 0.19, 0.16);
   if (part == 5 || part == 6) return vec3(0.47, 0.155, 0.15);
@@ -141,14 +149,14 @@ void main() {
   vec3 base = tissue(part);
   // muscle fibres run obliquely round the chambers
   float fibre = noise(vec3(vObj.x * 38.0 + vObj.y * 24.0, vObj.y * 7.0, vObj.z * 38.0 - vObj.y * 24.0));
-  float mottle = noise(vObj * 3.4);
+  float mottle = vTone.x;
   base *= 0.81 + 0.16 * fibre + 0.24 * mottle;
   // deeper, bluer muscle in patches keeps it from reading as one flat red
   if (part <= 9 && part >= 4) base = mix(base, base * vec3(0.80, 0.78, 0.94), smoothstep(0.55, 0.22, mottle));
   // fat along the groove between upper and lower chambers
   if (part == 5 || part == 6 || part == 7 || part == 9) {
     float band = exp(-pow((vObj.y - uCentreV.y - 0.40) * 3.8, 2.0));
-    float fat = smoothstep(0.40, 0.80, noise(vObj * 9.0 + 3.0) * 0.72 + noise(vObj * 24.0) * 0.28) * band;
+    float fat = smoothstep(0.40, 0.80, vTone.y) * band;
     base = mix(base, vec3(0.80, 0.61, 0.39), fat * 0.70);
   }
   float sick = uAttack * vStarved;
@@ -336,12 +344,12 @@ export async function createHeart(canvas: HTMLCanvasElement): Promise<Heart | nu
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   gl.clearColor(0, 0, 0, 0)
 
-  let W = 1, H = 1, dpr = 1
+  let W = 1, H = 1, dpr = 1, quality = 1
   let mvp: M4 = new Float32Array(16), model: M4 = rotY(0), offset: [number, number] = [0, 0]
   const resize = () => {
     W = Math.max(1, canvas.clientWidth)
     H = Math.max(1, canvas.clientHeight)
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+    dpr = Math.min(window.devicePixelRatio || 1, 1.5) * quality
     canvas.width = Math.round(W * dpr)
     canvas.height = Math.round(H * dpr)
   }
@@ -350,6 +358,11 @@ export async function createHeart(canvas: HTMLCanvasElement): Promise<Heart | nu
   return {
     info,
     resize,
+    lighten() {
+      if (quality < 0.75) return // two steps at most, so it never turns soft
+      quality -= 0.15
+      resize()
+    },
     draw(s) {
       const fov = (30 * Math.PI) / 180, radius = 1.2, minSide = Math.min(W, H)
       const dist = (radius * H) / (s.size * minSide * Math.tan(fov / 2))

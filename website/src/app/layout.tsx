@@ -10,10 +10,11 @@ const body = Figtree({ subsets: ['latin'], variable: '--ff-body' })
 const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--ff-mono' })
 
 export const metadata: Metadata = {
-  title: 'Guardian Pulse — Medical Monitoring Platform',
+  title: 'Guardian Pulse | Medical Monitoring Platform',
   description: 'Real-time heart, vitals and emergency monitoring for patients and their care teams.',
 }
-export const viewport: Viewport = { themeColor: '#15110d' }
+// "cover" lets the bottom bar pad itself clear of the home indicator
+export const viewport: Viewport = { themeColor: '#15110d', viewportFit: 'cover' }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -23,12 +24,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       appearance={{
         variables: {
           colorPrimary: '#17613c',
-          colorTextOnPrimaryBackground: '#fbf5ea',
+          colorPrimaryForeground: '#fbf5ea',
           colorBackground: '#f5ecdc',
-          colorInputBackground: '#fbf5ea',
-          colorInputText: '#17120d',
-          colorText: '#17120d',
-          colorTextSecondary: '#6d6052',
+          colorInput: '#fbf5ea',
+          colorInputForeground: '#17120d',
+          colorForeground: '#17120d',
+          colorMutedForeground: '#5f5345',
           colorNeutral: '#17120d',
           colorDanger: '#bf2e28',
           colorSuccess: '#17613c',
