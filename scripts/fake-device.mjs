@@ -9,7 +9,7 @@
  *   node scripts/fake-device.mjs --deviceId GP-XXXXXXXX --secret <device_secret> [--url ws://localhost:8080/ws/device] [--bpm 75]
  */
 
-import { WebSocket } from 'ws';
+import WebSocket from '../backend/node_modules/ws/index.js';
 import { encodeFrame } from '../backend/src/streaming/frame.js';
 
 // Parse command line arguments

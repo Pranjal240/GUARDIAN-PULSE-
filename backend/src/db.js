@@ -56,7 +56,33 @@ export function initDatabase(dbPath = process.env.DATABASE_PATH || 'devices.db')
   `);
 
   dbInstance = db;
+  seedDefaultDevices(db);
   return db;
+}
+
+/**
+ * Seeds a default test device if the database is newly created.
+ */
+export function seedDefaultDevices(db = initDatabase()) {
+  const seedDeviceId = process.env.SEED_DEVICE_ID || 'GP-PND08PYD';
+  const seedSecret = process.env.SEED_DEVICE_SECRET || '138ccc72b95774d8aaecfae81c0217bb23258a34d661fd302eb1d607e4dbf8a3';
+  const seedClaimCode = process.env.SEED_CLAIM_CODE || 'FZR9-2LZL';
+
+  try {
+    const existing = db.prepare('SELECT device_id FROM devices WHERE device_id = ?').get(seedDeviceId);
+    if (!existing) {
+      const secretHash = sha256(seedSecret);
+      const claimHash = sha256(seedClaimCode);
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO devices (device_id, secret_hash, claim_hash, created_at)
+        VALUES (?, ?, ?, ?)
+      `).run(seedDeviceId, secretHash, claimHash, now);
+      console.log(`[Database] Seeded default device: ${seedDeviceId}`);
+    }
+  } catch (err) {
+    // Avoid crashing on duplicate in test runs
+  }
 }
 
 /**
