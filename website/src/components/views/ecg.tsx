@@ -4,6 +4,7 @@ import { motion } from 'framer-motion'
 import { Activity } from 'lucide-react'
 import { useState } from 'react'
 import { EcgTrace } from '@/components/ecg-trace'
+import { LiveSweepECG } from '@/components/live-sweep-ecg'
 import { MonitorSwitch, SearchField, ago } from '@/components/staff/parts'
 import { useStaff } from '@/components/staff/shell'
 import { Loading } from '@/components/ui/ecg-loader'
@@ -30,6 +31,9 @@ export default function HeartMonitor() {
   const shown = cards.filter((c) => passes(c, filter)).sort((a, b) => (a.status ? rank[a.status] : 3) - (b.status ? rank[b.status] : 3))
 
   return (<>
+    <section className="mb-4">
+      <LiveSweepECG />
+    </section>
     <div className="flex flex-wrap items-center gap-3">
       <SearchField placeholder="Search patients" onOpen={() => openSearch()} className="max-w-sm" />
       <span className="flex-1" />

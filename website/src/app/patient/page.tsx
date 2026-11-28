@@ -11,6 +11,7 @@ import { Chat } from '@/components/chat'
 import PanelSwitch from '@/components/panel-switch'
 import SetupScreen from '@/components/setup-help'
 import { EcgTrace } from '@/components/ecg-trace'
+import { LiveSweepECG } from '@/components/live-sweep-ecg'
 import { Gauge, Trend } from '@/components/ui/charts'
 import { EcgLoader, Loading } from '@/components/ui/ecg-loader'
 import { Badge, Card, Empty, Head, Problem, Segment } from '@/components/ui/glass'
@@ -143,10 +144,10 @@ function Panel({ me }: { me: Patient }) {
 
         <div id="ecg" className="grid scroll-mt-24 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card>
-            <Head title="Heart rhythm" sub="Moving strip drawn from your current heart rate">
+            <Head title="Live ECG Sweep & Rhythm" sub="Real-time 500 Hz telemetry streamed from BioAmp EXG">
               <Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
             </Head>
-            <EcgTrace state={state} bpm={bpm} className="h-40" />
+            <LiveSweepECG className="mb-4" />
             <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Heart rate history</h3>
               <Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1 hour' }, { id: '24', label: '24 hours' }, { id: '168', label: '7 days' }]} />
