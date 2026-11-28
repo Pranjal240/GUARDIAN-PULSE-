@@ -1,243 +1,121 @@
-'use client';
+'use client'
 
-import { useUser, useAuth } from '@clerk/nextjs';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { ref, get, set, update } from 'firebase/database';
-import { db } from '@/lib/firebase';
-import Image from 'next/image';
+import Image from 'next/image'
+import { useRouter } from 'next/navigation'
+import { useAuth } from '@clerk/nextjs'
+import { AnimatePresence, motion } from 'framer-motion'
+import { useEffect, useState } from 'react'
+import { Activity, HeartPulse, LogIn, Phone, ShieldCheck, Stethoscope, UserRound } from 'lucide-react'
+import HeartStory from '@/components/heart/story'
+import { EASE } from '@/components/ui/glass'
+import GlassDock from '@/components/ui/glass-dock'
+import LiquidButton from '@/components/ui/liquid-button'
+import PerspectiveGrid from '@/components/ui/perspective-grid'
+import StatsCounter from '@/components/ui/stats-counter'
+import { cn } from '@/lib/cn'
+import { useSmoothScroll } from '@/lib/smooth-scroll'
 
-const SUPER_ADMIN_EMAIL = 'pranjalmishra2409@gmail.com';
+const rise = { initial: { opacity: 0, y: 44, scale: 0.97 }, whileInView: { opacity: 1, y: 0, scale: 1 }, viewport: { once: true, margin: '-60px' }, transition: { duration: 0.75, ease: EASE } }
 
-export default function Home() {
-  const { user, isLoaded: isLoadedUser } = useUser();
-  const { isLoaded: isAuthLoaded, userId } = useAuth();
-  const router = useRouter();
-  const [checking, setChecking] = useState(true);
-
-  useEffect(() => {
-    async function checkRole() {
-      if (!isLoadedUser || !isAuthLoaded) return;
-      
-      // If not logged in, send to sign-in
-      if (!userId || !user) {
-        router.push('/sign-in');
-        return;
-      }
-
-      const email = user.primaryEmailAddress?.emailAddress || '';
-      const userRef = ref(db, `users/${userId}`);
-      
-      try {
-        const snapshot = await get(userRef);
-        let role = '';
-
-        if (snapshot.exists()) {
-          role = snapshot.val().role;
-          // EXISTING user — ensure 'name' field is set (fixes "Unknown" for old users)
-          const existingName = snapshot.val().name;
-          if (!existingName || existingName === 'Unknown') {
-            const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim()
-              || (snapshot.val().firstName ? `${snapshot.val().firstName || ''} ${snapshot.val().lastName || ''}`.trim() : '')
-              || user.primaryEmailAddress?.emailAddress?.split('@')[0]
-              || 'Patient';
-            await update(userRef, {
-              name: fullName,
-              email: email || snapshot.val().email || '',
-              avatarUrl: user.imageUrl || snapshot.val().avatarUrl || '',
-            });
-          }
-
-          // ─── SECURITY CHECK: Verify admin role is legitimate ───
-          // If user has admin role but is NOT super-admin and has NO approved admin_request,
-          // demote to pending_admin to prevent unauthorized admin access.
-          const isSuperAdmin = email.toLowerCase() === SUPER_ADMIN_EMAIL;
-          if (role === 'admin' && !isSuperAdmin) {
-            const adminReqRef = ref(db, `admin_requests/${userId}`);
-            const adminReqSnap = await get(adminReqRef);
-            if (!adminReqSnap.exists() || adminReqSnap.val().status !== 'approved') {
-              // Admin role without approved request — demote
-              role = 'pending_admin';
-              await set(ref(db, `users/${userId}/role`), 'pending_admin');
-              // Create a new admin request if none exists
-              if (!adminReqSnap.exists()) {
-                await set(adminReqRef, {
-                  email: email,
-                  name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown',
-                  avatarUrl: user.imageUrl || '',
-                  requestedAt: Date.now(),
-                  status: 'pending',
-                });
-              }
-            }
-          }
-        } else {
-          // NEW USER — determine initial role
-          const savedRole = localStorage.getItem('guardian_pulse_login_role');
-          const isSuperAdmin = email.toLowerCase() === SUPER_ADMIN_EMAIL;
-
-          if (isSuperAdmin) {
-            // Super admin is always auto-approved
-            role = 'admin';
-          } else if (savedRole === 'admin') {
-            // User selected admin role → create a pending request
-            role = 'pending_admin';
-            
-            // Write admin request to Firebase
-            await set(ref(db, `admin_requests/${userId}`), {
-              email: email,
-              name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown',
-              avatarUrl: user.imageUrl || '',
-              requestedAt: Date.now(),
-              status: 'pending',
-            });
-
-            // Write audit log entry
-            await set(ref(db, `audit_log/${Date.now()}_${userId.slice(0, 8)}`), {
-              action: 'admin_request_created',
-              performedBy: userId,
-              performedByName: `${user.firstName || ''} ${user.lastName || ''}`.trim(),
-              details: `${email} requested admin access`,
-              timestamp: Date.now(),
-            });
-          } else {
-            // Default: always patient. This prevents ANY unintentional admin access.
-            role = 'patient';
-          }
-
-          // Save new user profile — include combined 'name' field
-          const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim()
-            || user.primaryEmailAddress?.emailAddress?.split('@')[0]
-            || 'Patient';
-          await set(userRef, {
-            name: fullName,
-            firstName: user.firstName || '',
-            lastName: user.lastName || '',
-            email: email,
-            role: role,
-            avatarUrl: user.imageUrl || '',
-            createdAt: Date.now(),
-          });
-        }
-
-        // Handle returning users who selected admin on login
-        if (role === 'patient' || role === 'admin' || role === 'pending_admin') {
-          const savedRole = localStorage.getItem('guardian_pulse_login_role');
-          
-          // Existing patient trying to login as admin
-          if (savedRole === 'admin' && role === 'patient') {
-            const adminReqRef = ref(db, `admin_requests/${userId}`);
-            const adminReqSnap = await get(adminReqRef);
-            
-            if (!adminReqSnap.exists()) {
-              // No existing request — create one
-              role = 'pending_admin';
-              await set(ref(db, `users/${userId}/role`), 'pending_admin');
-              await set(adminReqRef, {
-                email: email,
-                name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown',
-                avatarUrl: user.imageUrl || '',
-                requestedAt: Date.now(),
-                status: 'pending',
-              });
-              await set(ref(db, `audit_log/${Date.now()}_${userId.slice(0, 8)}`), {
-                action: 'admin_request_created',
-                performedBy: userId,
-                performedByName: `${user.firstName || ''} ${user.lastName || ''}`.trim(),
-                details: `${email} requested admin access (existing patient)`,
-                timestamp: Date.now(),
-              });
-            } else if (adminReqSnap.val().status === 'approved') {
-              // Previously approved — restore admin role (may have been reset by a bug)
-              role = 'admin';
-              await set(ref(db, `users/${userId}/role`), 'admin');
-            } else if (adminReqSnap.val().status === 'rejected') {
-              // Previously rejected — allow re-request
-              role = 'pending_admin';
-              await set(ref(db, `users/${userId}/role`), 'pending_admin');
-              await set(adminReqRef, {
-                email: email,
-                name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown',
-                avatarUrl: user.imageUrl || '',
-                requestedAt: Date.now(),
-                status: 'pending',
-              });
-            } else if (adminReqSnap.val().status === 'pending') {
-              role = 'pending_admin';
-            }
-          }
-        }
-
-        // Clear localStorage role after processing
-        localStorage.removeItem('guardian_pulse_login_role');
-
-        // Route based on final role
-        if (role === 'admin') {
-          router.push('/dashboard');
-        } else if (role === 'pending_admin') {
-          router.push('/pending-admin');
-        } else {
-          router.push('/patient');
-        }
-      } catch (error) {
-        console.error('Error checking role:', error);
-        router.push('/patient');
-      }
-    }
-
-    checkRole();
-  }, [isLoadedUser, isAuthLoaded, userId, user, router]);
+export default function Landing() {
+  const router = useRouter()
+  const { isSignedIn } = useAuth()
+  const go = useSmoothScroll()
+  const enter = () => router.push(isSignedIn ? '/start' : '/sign-in')
+  const enterLabel = isSignedIn ? 'Open my panel' : 'Sign in'
 
   return (
-    <div className="flex flex-col items-center justify-center h-screen w-full bg-[#141A14] relative overflow-hidden">
-      <div className="ambient-mesh"></div>
-      
-      <div className="flex flex-col items-center space-y-6 animate-fade-slide-up relative z-10">
-        <div className="relative">
-          <div className="absolute inset-0 bg-[#D4B896] rounded-full blur-2xl opacity-20 animate-glow-pulse"></div>
-          <Image src="/logo/logo.png" alt="Guardian Pulse" width={80} height={80} className="relative z-10 animate-heartbeat" />
+    <div className="relative overflow-x-clip">
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-6">
+        <div className="pointer-events-auto mx-auto flex max-w-6xl items-center gap-3 rounded-full border border-black/10 bg-card py-2 pr-2 pl-2.5 shadow-[0_14px_34px_-18px_rgba(0,0,0,0.55)]">
+          <Image src="/logo/mark.png" alt="" width={38} height={38} className="rounded-full" priority />
+          <span className="font-display text-base font-extrabold tracking-tight sm:text-lg">Guardian <span className="text-green">Pulse</span></span>
+          <nav className="ml-auto hidden items-center gap-1 md:flex">
+            <LiquidButton variant="ghost" size="sm" onClick={() => go('listen')}>How it works</LiquidButton>
+            <LiquidButton variant="ghost" size="sm" onClick={() => go('attack')}>Heart attack</LiquidButton>
+            <LiquidButton variant="ghost" size="sm" onClick={() => go('panels')}>Panels</LiquidButton>
+          </nav>
+          <LiquidButton variant="solid" size="sm" className="ml-auto md:ml-2" onClick={enter}><LogIn className="size-4" />{enterLabel}</LiquidButton>
         </div>
-        
-        <div className="flex items-center space-x-3">
-          <div className="w-3 h-3 rounded-full bg-[#D4B896] live-dot"></div>
-          <h2 className="font-poppins text-[#F0E6D3] text-xl font-medium tracking-wide">
-            Loading Guardian Pulse...
-          </h2>
-        </div>
+      </header>
 
-        {/* Animated ECG SVG Background */}
-        <div className="w-64 h-16 opacity-30 mt-4">
-          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" className="w-full h-full">
-            <path
-              d="M0,50 L200,50 L230,20 L260,80 L290,10 L320,90 L350,50 L1000,50"
-              fill="none"
-              stroke="#D4B896"
-              strokeWidth="6"
-              strokeDasharray="1000"
-              strokeDashoffset="1000"
-              className="animate-[ecgDraw_2s_linear_infinite]"
-            />
-          </svg>
-        </div>
+      <HeartStory signedIn={!!isSignedIn} onEnter={enter} goTo={go} />
 
-        {/* Loading dots */}
-        <div className="flex space-x-2 mt-4">
-          {[0, 1, 2].map(i => (
-            <div 
-              key={i} 
-              className="w-2 h-2 bg-[#D4B896] rounded-full"
-              style={{ animation: `typingBounce 1s ease-in-out ${i * 0.15}s infinite` }}
-            />
+      <div className="relative isolate pb-28">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10"><PerspectiveGrid className="h-full" gridSize={40} fadeRadius={90} /><div className="aurora absolute inset-0" /></div>
+
+        <section aria-label="At a glance" className="mx-auto grid pt-20 max-w-6xl grid-cols-2 gap-4 px-4 md:grid-cols-4">
+          {[
+            { v: 12, l: 'vital signals tracked', c: 'glass' },
+            { v: 5, l: 'condition types flagged', c: 'ink-card' },
+            { v: 5, s: 's', l: 'between live updates', c: 'beige-card' },
+            { v: 1, l: 'tap to send an SOS', c: 'red-card' },
+          ].map((s) => (
+            <motion.div key={s.l} {...rise} className={cn('rounded-[24px] p-6', s.c)}>
+              <div className="font-display text-5xl font-extrabold sm:text-6xl"><StatsCounter value={s.v} suffix={s.s} /></div>
+              <p className="mt-2 text-sm font-semibold opacity-80">{s.l}</p>
+            </motion.div>
           ))}
-        </div>
+        </section>
+
+        <section id="panels" className="mx-auto max-w-6xl scroll-mt-24 px-4 pt-24">
+          <motion.h2 {...rise} className="text-4xl leading-[1.02] font-extrabold sm:text-6xl">One platform, <span className="text-green">three panels.</span></motion.h2>
+          <div className="mt-10 grid gap-4 md:grid-cols-3">
+            {[
+              { icon: UserRound, t: 'Patient', c: 'beige-card', b: 'solid' as const, d: ['Your vitals and heart rhythm', 'SOS and support in one tap', 'Medication from your care team'] },
+              { icon: Stethoscope, t: 'Doctor', c: 'green-card', b: 'beige' as const, d: ['Only your assigned patients', 'Live readings and alert history', 'Clinical notes and prescriptions'] },
+              { icon: ShieldCheck, t: 'Administrator', c: 'ink-card', b: 'beige' as const, d: ['Monitoring switches for everyone', 'Access approvals and doctor assignment', 'Analytics and a full activity record'] },
+            ].map((p, i) => (
+              <motion.article key={p.t} {...rise} transition={{ ...rise.transition, delay: i * 0.1 }} whileHover={{ y: -8 }} className={cn('flex flex-col rounded-[28px] p-7 shadow-[0_26px_50px_-28px_rgba(40,25,8,0.6)]', p.c)}>
+                <p.icon className="size-9" />
+                <h3 className="mt-5 text-3xl font-bold">{p.t}</h3>
+                <ul className="mt-4 mb-7 space-y-3 text-[15px]">
+                  {p.d.map((line) => <li key={line} className="flex gap-3"><i className="mt-2 size-1.5 shrink-0 rounded-full bg-current" /><span className="opacity-90">{line}</span></li>)}
+                </ul>
+                <LiquidButton variant={p.b} className="mt-auto" onClick={enter}>{isSignedIn ? 'Open my panel' : `Sign in as ${p.t.toLowerCase()}`}</LiquidButton>
+              </motion.article>
+            ))}
+          </div>
+        </section>
+
+        <footer className="mx-auto mt-24 max-w-6xl px-4">
+          <motion.div {...rise} className="swirl rounded-[32px] px-6 py-14 text-center sm:py-20">
+            <Image src="/logo/mark.png" alt="Guardian Pulse" width={72} height={72} className="mx-auto rounded-full" />
+            <h2 className="mx-auto mt-6 max-w-2xl text-4xl leading-[1.02] font-extrabold sm:text-6xl">Stay close to the people you care for.</h2>
+            <div className="mt-8 flex flex-wrap justify-center gap-3">
+              <LiquidButton variant="beige" size="lg" onClick={enter}><HeartPulse className="size-5" />{enterLabel}</LiquidButton>
+              <LiquidButton variant="outline" size="lg" onClick={() => go('welcome')}>Back to the top</LiquidButton>
+            </div>
+            <p className="mt-8 text-xs text-beige">Guardian Pulse is not a diagnostic device. In a medical emergency call your local emergency number (112 in India).</p>
+          </motion.div>
+          <p className="py-6 text-center text-xs text-muted">© {new Date().getFullYear()} Guardian Pulse</p>
+        </footer>
       </div>
-      
-      <style dangerouslySetInnerHTML={{ __html: `
-        @keyframes ecgDraw {
-          0% { stroke-dashoffset: 1000; }
-          100% { stroke-dashoffset: 0; }
-        }
-      `}} />
+
+      {/* the story fills the screen, so the dock keeps to the sections below it */}
+      <BelowStory>
+        <GlassDock items={[
+          { title: 'Back to the top', icon: HeartPulse, onClick: () => go('welcome') },
+          { title: 'Heart attack signs', icon: Activity, onClick: () => go('attack') },
+          { title: 'Panels', icon: Stethoscope, onClick: () => go('panels') },
+          { title: 'Emergency 112', icon: Phone, onClick: () => window.location.assign('tel:112') },
+          { title: enterLabel, icon: LogIn, onClick: enter, active: true },
+        ]} />
+      </BelowStory>
     </div>
-  );
+  )
+}
+
+/** Shows its children once the visitor has scrolled past the story. */
+function BelowStory({ children }: { children: React.ReactNode }) {
+  const [past, setPast] = useState(false)
+  useEffect(() => {
+    const story = document.getElementById('story')
+    if (!story) return
+    const check = () => setPast(story.getBoundingClientRect().bottom < window.innerHeight * 0.6)
+    check()
+    window.addEventListener('scroll', check, { passive: true })
+    return () => window.removeEventListener('scroll', check)
+  }, [])
+  return <AnimatePresence>{past && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>{children}</motion.div>}</AnimatePresence>
 }
