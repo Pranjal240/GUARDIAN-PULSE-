@@ -2,54 +2,73 @@
 
 // Bedside-monitor strip: a sweeping trace on ECG paper, drawn sample by sample.
 // The shape is modelled from the current heart rate; it is not a raw lead signal.
-import { useEffect, useRef, useState } from 'react'
+import { Heart } from 'lucide-react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { cn } from '@/lib/cn'
-import { useMonitorWave } from '@/lib/data'
+import { useMonitorWave, type Vitals } from '@/lib/data'
 import { ECG_RELEASE_MS, WAVE_POINTS } from '@/lib/ecg-live'
-import { beatValue, rhythm } from '@/lib/ecg'
+import { monitorSignal } from '@/lib/ecg'
 import { frameSeconds } from '@/lib/frame'
 import type { FeedState } from '@/lib/vitals'
 
 const NOTE: Record<Exclude<FeedState, 'live'>, string> = { off: 'Monitor off', calculating: 'Calculating…', nosignal: 'No signal' }
-const SPEED = 110 // pixels per second
+const SPEED = 110 // pixels per second on a small strip
+const GAP = 18    // blank pixels ahead of the pen
 
-function Sweep({ bpm, color, st }: { bpm: number; color: string; st: number }) {
+type Signal = Pick<Vitals, 'hrv' | 'resp_rate' | 'heart_rhythm'>
+
+function Sweep({ bpm, color, st, vitals, monitor, heart }: {
+  bpm: number; color: string; st: number; vitals?: Signal | null
+  /** full bedside view: timed paper, glowing pen and a heart that beats with the trace */
+  monitor?: boolean
+  heart: RefObject<HTMLSpanElement | null>
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const live = useRef({ bpm, color, st })
-  live.current = { bpm, color, st }
+  const pen = useRef<HTMLSpanElement>(null)
+  const live = useRef({ bpm, color, st, vitals })
+  useEffect(() => { live.current = { bpm, color, st, vitals } }, [bpm, color, st, vitals])
 
   useEffect(() => {
     const el = canvas.current!
     const g = el.getContext('2d')!
-    const clock = rhythm()
+    const signal = monitorSignal()
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    let w = 0, h = 0, x = 0, y: number | null = null, frame = 0, last = 0
+    let w = 0, h = 0, x = 0, y = 0, frame = 0, last = 0, speed = SPEED, perMv = 0, owed = 0
 
-    const sample = (dt: number) => {
-      const { bpm, st } = live.current
-      clock.advance(dt, bpm)
-      const wander = 0.022 * Math.sin(clock.elapsed * 1.4) + (Math.random() - 0.5) * 0.012
-      return h * 0.68 - (beatValue(clock.t, clock.rr, st) + wander) * h * 0.52
-    }
-    const draw = (seconds: number) => {
-      const steps = Math.ceil(seconds * SPEED)
-      g.lineWidth = 1.8
-      g.lineJoin = g.lineCap = 'round'
-      g.strokeStyle = live.current.color
-      for (let i = 0; i < steps; i++) {
-        // several samples per pixel so the narrow R spike is never skipped
-        const nx = x + 1
-        g.clearRect(nx, 0, 18, h)
+    const draw = (seconds: number, running: boolean) => {
+      // whole pixels only; the fraction waits for the next frame, so the speed is the same on every screen
+      owed += seconds * speed
+      let steps = Math.floor(owed)
+      owed -= steps
+      const fine = Math.ceil(500 / speed) // samples per pixel, so the narrow R spike is never skipped
+      let beaten = false
+      while (steps > 0) {
+        const run = Math.min(steps, w - x)
+        g.clearRect(x + 1, 0, run + GAP, h)
         g.beginPath()
-        g.moveTo(x, y ?? h * 0.68)
-        for (let k = 1; k <= 4; k++) {
-          y = sample(1 / SPEED / 4)
-          g.lineTo(x + k / 4, y)
+        g.moveTo(x, y)
+        for (let i = 0; i < run; i++) {
+          for (let k = 1; k <= fine; k++) {
+            const { bpm, st, vitals } = live.current
+            const s = signal.next(1 / speed / fine, { bpm, st, hrv: vitals?.hrv, resp: vitals?.resp_rate, regularity: vitals?.heart_rhythm })
+            beaten ||= s.beat
+            y = h * 0.68 - s.mv * perMv
+            g.lineTo(x + i + k / fine, y)
+          }
         }
+        g.lineJoin = 'round'
+        g.strokeStyle = live.current.color
+        if (monitor) { g.globalAlpha = 0.2; g.lineWidth = 6; g.lineCap = 'butt'; g.stroke() }
+        g.globalAlpha = 1
+        g.lineWidth = monitor ? 2.1 : 1.8
+        g.lineCap = 'round'
         g.stroke()
-        x = nx
-        if (x >= w) { x = 0; g.clearRect(0, 0, 18, h) }
+        x += run
+        steps -= run
+        if (x >= w) { x = 0; g.clearRect(0, 0, GAP, h) }
       }
+      if (pen.current) pen.current.style.transform = `translate(${x - 4}px, ${y - 4}px)`
+      if (beaten && running) heart.current?.animate([{ transform: 'scale(1.5)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' })
     }
     const resize = () => {
       const r = el.getBoundingClientRect()
@@ -59,15 +78,25 @@ function Sweep({ bpm, color, st }: { bpm: number; color: string; st: number }) {
       el.width = w * dpr
       el.height = h * dpr
       g.setTransform(dpr, 0, 0, dpr, 0, 0)
+      speed = SPEED
+      perMv = h * 0.52
+      if (monitor) {
+        // the paper is timed: a large square is 0.2 s across and a quarter of a millivolt up
+        speed = Math.max(75, Math.min(w / 5, h * 0.6, 140))
+        perMv = speed * 0.8
+        const big = speed * 0.2, small = big / 5
+        el.parentElement!.style.backgroundSize = [big, big, small, small].map((s) => `${s}px ${s}px`).join(', ')
+      }
       x = 0
-      y = null
-      draw((w - 20) / SPEED) // start full, not empty
+      y = h * 0.68
+      owed = 0
+      draw((w - GAP) / speed, false) // start full, not empty
     }
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop)
       const dt = frameSeconds(now, last || now)
       last = now
-      draw(dt)
+      draw(dt, true)
     }
     const size = new ResizeObserver(resize)
     size.observe(el)
@@ -79,9 +108,12 @@ function Sweep({ bpm, color, st }: { bpm: number; color: string; st: number }) {
     })
     view.observe(el)
     return () => { cancelAnimationFrame(frame); size.disconnect(); view.disconnect() }
-  }, [])
+  }, [monitor, heart])
 
-  return <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden="true" />
+  return (<>
+    <canvas ref={canvas} className="absolute inset-0 size-full" aria-hidden="true" />
+    {monitor && <span ref={pen} aria-hidden="true" className="absolute top-0 left-0 size-2 rounded-full motion-reduce:hidden" style={{ background: color, boxShadow: `0 0 12px 3px ${color}` }} />}
+  </>)
 }
 
 /** The trace a connected monitor really recorded, refreshed with each reading. Never a drawn one. */
@@ -100,27 +132,43 @@ function Measured({ patientId, color }: { patientId: string; color: string }) {
   )
 }
 
-export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured }: {
+export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured, vitals, monitor = false }: {
   state: FeedState; bpm?: number | null; className?: string
   /** 0..1 ST-segment lift, used to illustrate a blocked artery */
   st?: number
   dark?: boolean
   /** patient whose own monitor supplies the signal: show its trace, not a drawn one */
   measured?: string
+  /** variability, breathing and rhythm that shape the drawn trace */
+  vitals?: Signal | null
+  /** the large bedside view, with heart rate and paper scale on screen */
+  monitor?: boolean
 }) {
   const live = state === 'live' && !!bpm
   const critical = !!bpm && (bpm < 50 || bpm > 130)
   const color = critical ? (dark ? '#ff6a60' : '#bf2e28') : dark ? '#5fd697' : '#17613c'
   const label = NOTE[state === 'live' ? 'nosignal' : state]
+  const heart = useRef<HTMLSpanElement>(null)
+  const drawn = live && !(measured && state === 'live')
   return (
     <div className={cn('ecg-paper relative h-28 overflow-hidden rounded-2xl', dark && 'ecg-dark', className)} role="img"
       aria-label={live ? `Heart rhythm, ${bpm} beats per minute` : label}>
-      {measured && state === 'live' ? <Measured patientId={measured} color={color} /> : live ? <Sweep bpm={bpm} color={color} st={st} /> : (
+      {measured && state === 'live' ? <Measured patientId={measured} color={color} /> : live ? <Sweep bpm={bpm} color={color} st={st} vitals={vitals} monitor={monitor} heart={heart} /> : (
         <>
           <span className={cn('absolute inset-x-0 top-[68%] border-t-2', state === 'calculating' ? 'border-dashed border-moss/70' : 'border-red/60')} />
           <span className={cn('absolute inset-x-0 top-[28%] mx-auto w-max rounded-full bg-card px-3 py-0.5 font-mono text-[10px] font-bold tracking-[0.2em] uppercase shadow-sm',
             state === 'calculating' ? 'gp-blink text-moss' : 'text-red')}>{label}</span>
         </>
+      )}
+      {monitor && drawn && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 font-mono" style={{ color }}>
+          <span className="absolute top-2.5 left-3 text-[10px] font-bold tracking-[0.2em] uppercase">Lead II</span>
+          <p className="absolute top-2 right-3 flex items-center gap-2">
+            <span ref={heart} className="inline-flex"><Heart className="size-4 fill-current" /></span>
+            <b className="text-3xl leading-none">{bpm}</b><small className="text-xs">bpm</small>
+          </p>
+          <p className="absolute inset-x-3 bottom-2 flex flex-wrap justify-between gap-x-3 text-[10px] opacity-80"><span>Modelled rhythm</span><span>0.2 s · 0.25 mV per square</span></p>
+        </div>
       )}
     </div>
   )

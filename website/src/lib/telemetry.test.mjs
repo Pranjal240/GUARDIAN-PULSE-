@@ -22,7 +22,7 @@ const patient = (id, extra) => ({ id, name: id, role: 'patient', mode: 'normal',
 const row = (id, extra) => ({ patient_id: id, bpm: 70, spo2: 98, hrv: 42, source: 'generated', updated_at: ago(40_000), ...extra })
 
 /** Records every write; answers reads from the rows given. */
-function fakeDb(profiles, vitals, alerts = []) {
+function fakeDb(profiles, vitals, alerts = [], audit = []) {
   const writes = []
   return { writes, from(table) {
     const calls = []
@@ -36,6 +36,7 @@ function fakeDb(profiles, vitals, alerts = []) {
         if (write) writes.push({ table, op: write[0], value: write[1], who, calls })
         else if (table === 'profiles') data = find('maybeSingle') ? profiles.find((p) => p.id === who) ?? null : find('in') ? [] : profiles
         else if (table === 'alerts') data = alerts
+        else if (table === 'audit_log') data = audit
         else if (table === 'vitals') data = find('maybeSingle') ? vitals.find((v) => v.patient_id === who) ?? null : vitals
         else { data = find('limit') ? [] : find('maybeSingle') ? null : []; count = 0 }
         return done({ data, count, error: null })
@@ -91,4 +92,16 @@ test('the engine never raises, closes or invents an alert or a message', async (
     Date.now = real
     assert.deepEqual(db.writes.filter((w) => ['alerts', 'chat_messages'].includes(w.table)).map((w) => w.table + ' ' + w.op), [])
   }
+})
+
+test('opening your own panel starts the monitor, unless the care team switched it off', async () => {
+  const { provisionUserTelemetry } = await load()
+  const off = { monitor_enabled: false, monitor_enabled_at: null }
+  const open = fakeDb([patient('fresh', off)], [])
+  await provisionUserTelemetry(open, 'fresh', 'patient', { forceEnable: true })
+  assert.ok(valuesFor(open, 'profiles', 'fresh').some((v) => v.monitor_enabled === true))
+  assert.ok(valuesFor(open, 'vitals', 'fresh').some((v) => v.source === 'generated'))
+  const stopped = fakeDb([patient('stopped', off)], [], [], [{ action: 'monitor_disabled' }])
+  await provisionUserTelemetry(stopped, 'stopped', 'patient', { forceEnable: true })
+  assert.equal(valuesFor(stopped, 'profiles', 'stopped').length + valuesFor(stopped, 'vitals', 'stopped').length, 0)
 })
