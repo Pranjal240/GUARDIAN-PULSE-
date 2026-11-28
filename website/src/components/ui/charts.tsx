@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { useId, useRef, useState } from 'react'
 import { cn } from '@/lib/cn'
 import { EASE, TONE_HEX, type Tone } from './glass'
+import { RollingNumber } from './rolling-number'
 
 type Bar = { label: string; value: number | null }
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -29,7 +30,7 @@ export function Bars({ data, unit, label, tone = () => 'green', height = 190 }: 
   return (
     <figure>
       <figcaption className="flex items-baseline gap-2" aria-live="polite">
-        <b className="font-display text-[32px] leading-none font-bold">{current.value ?? '—'}</b>
+        <b className="font-display text-[32px] leading-none font-bold">{current.value ?? 0}</b>
         <span className="text-[13px] font-medium text-muted">{current.value == null ? 'no records' : unit} · {current.label}</span>
       </figcaption>
       <div ref={area} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={data.length - 1} aria-valuenow={sel}
@@ -58,9 +59,9 @@ export function Bars({ data, unit, label, tone = () => 'green', height = 190 }: 
           ? data.map((d) => <span key={d.label} className="min-w-0 flex-1 truncate text-center">{d.label}</span>)
           : [0, Math.floor((data.length - 1) / 2), data.length - 1].map((i) => <span key={i}>{data[i].label}</span>)}
       </div>
-      <table className="sr-only"><caption>{label}</caption><tbody>
+      <div className="sr-only"><table><caption>{label}</caption><tbody>
         {data.map((d) => <tr key={d.label}><th>{d.label}</th><td>{d.value ?? 'no records'}</td></tr>)}
-      </tbody></table>
+      </tbody></table></div>
     </figure>
   )
 }
@@ -72,10 +73,10 @@ export function Meters({ rows }: { rows: { label: string; value: number; tone?: 
     <ul className="flex flex-col gap-3.5">
       {rows.map((r, i) => (
         <li key={r.label}>
-          <div className="flex justify-between gap-3 text-[13.5px] font-semibold"><span className="truncate">{r.label}</span><span className="font-mono">{r.value}</span></div>
+          <div className="flex justify-between gap-3 text-[13.5px] font-semibold"><span className="truncate">{r.label}</span><RollingNumber value={r.value} className="font-mono" /></div>
           <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-sand/45">
-            <motion.div className="h-full rounded-full" style={{ background: TONE_HEX[r.tone ?? 'green'] }} initial={{ width: 0 }}
-              animate={{ width: `${(r.value / max) * 100}%` }} transition={{ duration: 0.9, delay: 0.15 + i * 0.05, ease: EASE }} />
+            <motion.div className="h-full rounded-full" style={{ background: TONE_HEX[r.tone ?? 'green'] }} initial={false}
+              animate={{ width: `${(r.value / max) * 100}%` }} transition={{ duration: 0.65, delay: i * 0.03, ease: EASE }} />
           </div>
           {r.note && <p className="mt-1 text-[12px] text-muted">{r.note}</p>}
         </li>
@@ -89,14 +90,13 @@ export function HalfDial({ parts, caption }: { parts: { label: string; value: nu
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
   const total = parts.reduce((s, p) => s + p.value, 0)
   const lead = total ? Math.round((parts[0].value / total) * 100) : 0
-  let at = 0
   const D = 'M32 122a98 98 0 0 1 196 0'
-  const segs = parts.map((p) => {
+  const segs = parts.reduce<{ label: string; value: number; tone: Tone | 'hatch'; length: number; offset: number }[]>((acc, p) => {
     const length = total ? (p.value / total) * 100 : 0
-    const seg = { ...p, length, offset: -at }
-    at += length
-    return seg
-  })
+    const prev = acc[acc.length - 1]
+    const offset = prev ? prev.offset - prev.length : 0
+    return [...acc, { ...p, length, offset }]
+  }, [])
   return (
     <div>
       <div className="relative mx-auto w-full max-w-[300px]" role="img" aria-label={`${caption}: ${parts.map((p) => `${p.label} ${p.value}`).join(', ')}`}>
@@ -150,7 +150,7 @@ export function Trend({ points, unit, label, className }: { points: { at: string
         <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#17613c" stopOpacity=".3" /><stop offset="1" stopColor="#17613c" stopOpacity="0" /></linearGradient></defs>
         {[40, 80, 120].map((g) => <line key={g} x1="0" x2="600" y1={g} y2={g} stroke="rgba(23,18,13,0.09)" vectorEffect="non-scaling-stroke" />)}
         <polygon points={`0,160 ${line} 600,160`} fill={`url(#${id})`} />
-        <motion.polyline points={line} fill="none" stroke="#17613c" strokeWidth="2.4" strokeLinejoin="round" vectorEffect="non-scaling-stroke" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6 }} />
+        <motion.polyline points={line} fill="none" stroke="#17613c" strokeWidth="2.4" strokeLinejoin="round" vectorEffect="non-scaling-stroke" initial={false} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} />
         <line x1={x(sel)} x2={x(sel)} y1="0" y2="160" stroke="#bf2e28" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
       </svg>
     </figure>
@@ -175,14 +175,16 @@ export function Gauge({ value, min, max, unit, caption, tone = 'green', classNam
           <stop offset="0" stopColor="#0d3a25" /><stop offset=".45" stopColor="#17613c" /><stop offset=".75" stopColor="#c9a15f" /><stop offset="1" stopColor="#bf2e28" />
         </linearGradient></defs>
         <path d={arc()} fill="none" stroke={`url(#${id})`} strokeWidth="16" strokeLinecap="round" opacity=".18" />
-        <motion.path d={arc()} fill="none" stroke={`url(#${id})`} strokeWidth="16" strokeLinecap="round" initial={{ pathLength: 0 }}
-          animate={{ pathLength: f, opacity: value == null ? 0 : 1 }} transition={{ duration: 0.8, ease: EASE }} />
-        {value != null && (<motion.circle r="10" fill="#fbf5ea" stroke={TONE_HEX[tone]} strokeWidth="5" initial={false} animate={{ cx: kx, cy: ky }} transition={{ duration: 0.8, ease: EASE }} />)}
+        <motion.path d={arc()} fill="none" stroke={`url(#${id})`} strokeWidth="16" strokeLinecap="round" initial={false}
+          animate={{ pathLength: f, opacity: value == null ? 0 : 1 }} transition={{ duration: 0.7, ease: EASE }} />
+        {value != null && (<motion.circle r="10" fill="#fbf5ea" stroke={TONE_HEX[tone]} strokeWidth="5" initial={false} animate={{ cx: kx, cy: ky }} transition={{ duration: 0.7, ease: EASE }} />)}
         <g fill="#6d6052" fontSize="12" fontWeight="700"><text x="42" y="222" textAnchor="middle">{min}</text><text x="258" y="222" textAnchor="middle">{max}</text></g>
       </svg>
       <div className="pointer-events-none absolute inset-x-0 top-[34%] flex flex-col items-center">
         <small className="text-[11px] font-bold tracking-[0.1em] text-muted uppercase">{caption}</small>
-        <b className="mt-1 font-display text-[64px] leading-none font-bold" style={{ color: value == null ? '#a99370' : TONE_HEX[tone] }}>{value ?? '--'}</b>
+        <b className={cn('mt-1 font-display leading-none font-bold', value == null ? 'py-3 text-[26px]' : 'text-[64px]')} style={{ color: value == null ? '#8a7c69' : TONE_HEX[tone] }}>
+          <RollingNumber value={value} fallback="No data" className="!text-current" />
+        </b>
         <span className="mt-1.5 text-xs text-muted">{unit}</span>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideAccess, homeFor, canOpen, destination, areasFor, SUPER_ADMIN_EMAIL } from './roles.ts'
+import { decideAccess, homeFor, canOpen, destination, areasFor, areaOfPath, SUPER_ADMIN_EMAIL } from './roles.ts'
 import { setupIssues } from './setup.ts'
 import { frameSeconds } from './frame.ts'
 import { feedState, bpmStatus, countByDay, responseByDay, bpmBuckets } from './vitals.ts'
@@ -44,6 +44,15 @@ test('monitor state follows the switch, then the freshness of the data', () => {
   assert.equal(feedState({ monitor_enabled: true }, null, now), 'nosignal')
 })
 
+test('only patients active within the last 3 hours stay live unless an admin enables them', () => {
+  const now = Date.parse('2026-11-28T07:30:00Z')
+  const hrsAgo = (h) => new Date(now - h * 3_600_000).toISOString()
+  assert.equal(feedState({ monitor_enabled: true, monitor_enabled_at: hrsAgo(5), last_active: hrsAgo(1) }, { updated_at: new Date(now - 5000).toISOString() }, now), 'live')
+  assert.equal(feedState({ monitor_enabled: true, monitor_enabled_at: hrsAgo(5), last_active: hrsAgo(4) }, { updated_at: new Date(now - 5000).toISOString() }, now), 'off')
+  assert.equal(feedState({ monitor_enabled: true, monitor_enabled_at: hrsAgo(0.2), last_active: hrsAgo(24) }, { updated_at: new Date(now - 5000).toISOString() }, now), 'live')
+  assert.equal(feedState({ monitor_enabled: false, monitor_enabled_at: null, last_active: hrsAgo(0.1) }, { updated_at: new Date(now - 5000).toISOString() }, now), 'off')
+})
+
 test('heart rate bands', () => {
   assert.deepEqual([45, 55, 72, 110, 140].map(bpmStatus), ['critical', 'warning', 'normal', 'warning', 'critical'])
 })
@@ -75,12 +84,24 @@ test('the owner can open every panel and lands on the one they pick', () => {
   assert.equal(destination('admin'), '/dashboard')
 })
 
+test('a page asked for before signing in opens afterwards, but only inside this site and the account', () => {
+  assert.equal(destination('admin', 'admin', '/dashboard/alerts'), '/dashboard/alerts')
+  assert.equal(destination('admin', undefined, '/doctor/ecg'), '/doctor/ecg')
+  assert.equal(destination('doctor', 'doctor', '/dashboard/alerts'), '/doctor')
+  assert.equal(destination('patient', undefined, '//evil.example/dashboard'), '/patient')
+  assert.equal(destination('admin', undefined, 'https://evil.example/dashboard'), '/dashboard')
+  assert.equal(destination('admin', undefined, '/dashboard/../start'), '/dashboard')
+  assert.equal(areaOfPath('/dashboard-x'), undefined)
+})
+
 test('a pick never opens a panel the account may not use', () => {
   assert.equal(destination('doctor', 'admin'), '/doctor')
+  assert.equal(destination('doctor', 'patient'), '/doctor', 'doctors have only their own panel')
   assert.equal(destination('patient', 'doctor'), '/patient')
   assert.equal(destination('pending', 'admin'), '/pending-admin')
   assert.equal(destination('pending', 'patient'), '/patient')
-  assert.deepEqual(areasFor('doctor'), ['doctor', 'patient'])
+  assert.deepEqual(areasFor('doctor'), ['doctor'])
+  assert.equal(canOpen('doctor', 'patient'), false)
   assert.deepEqual(areasFor('patient'), ['patient'])
 })
 

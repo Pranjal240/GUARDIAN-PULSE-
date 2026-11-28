@@ -1,31 +1,36 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:guardian_pulse/mocks/clerk_auth.dart';
 import 'package:image_picker/image_picker.dart';
+import '../core/app_constants.dart';
 
-/// Centralized API service for all Cloudflare Worker backend calls.
-/// Base URL: https://api.guardianpulse.in
+/// ══════════════════════════════════════════════════
+/// Guardian Pulse — API Service
+/// All Cloudflare Worker HTTP calls
+/// ══════════════════════════════════════════════════
 class ApiService {
-  static const String _baseUrl = 'https://api.guardianpulse.in';
+  static const String _baseUrl = kCloudflareWorkerUrl;
 
-  /// Get Clerk session token for authenticated requests.
+  /// Cached session token — set after sign-in from a context-having caller
+  static String? _cachedToken;
+
+  /// Set the cached session token (call this from a screen with context)
+  static void setCachedToken(String? token) {
+    _cachedToken = token;
+  }
+
   static Future<String> _getToken() async {
-    final token = await ClerkAuth.session?.getToken();
-    if (token == null || token.isEmpty) {
+    if (_cachedToken == null || _cachedToken!.isEmpty) {
       throw Exception('Not authenticated. Please sign in again.');
     }
-    return token;
+    return _cachedToken!;
   }
 
   static Map<String, String> _authHeaders(String token) => {
-    'Content-Type': 'application/json',
-    'Authorization': 'Bearer $token',
-  };
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      };
 
-  // ─── Chat ──────────────────────────────────────────────────────────────────
-
-  /// Send a message to the AI chatbot.
-  /// Returns { response: String, needsSupport: bool }
+  // ─── Chat ──────────────────────────────────────────
   static Future<Map<String, dynamic>> sendChatMessage(
     String userId,
     String message, {
@@ -47,9 +52,7 @@ class ApiService {
     return jsonDecode(res.body);
   }
 
-  // ─── Alerts ────────────────────────────────────────────────────────────────
-
-  /// Resolve an active alert (user tapped "I'M OKAY").
+  // ─── Alerts ────────────────────────────────────────
   static Future<void> resolveAlert(String alertId) async {
     final token = await _getToken();
     final res = await http.post(
@@ -57,11 +60,13 @@ class ApiService {
       headers: _authHeaders(token),
       body: jsonEncode({'alertId': alertId}),
     );
-    if (res.statusCode != 200) throw Exception('Resolve failed: ${res.body}');
+    if (res.statusCode != 200) {
+      throw Exception('Resolve failed: ${res.body}');
+    }
   }
 
-  /// Update GPS location during an active alert.
-  static Future<void> updateAlertLocation(String alertId, double lat, double lng) async {
+  static Future<void> updateAlertLocation(
+      String alertId, double lat, double lng) async {
     final token = await _getToken();
     await http.post(
       Uri.parse('$_baseUrl/update-alert-location'),
@@ -70,54 +75,59 @@ class ApiService {
     );
   }
 
-  // ─── Support ───────────────────────────────────────────────────────────────
+  static Future<void> escalateAlert(String alertId) async {
+    final token = await _getToken();
+    await http.post(
+      Uri.parse('$_baseUrl/alert-escalate'),
+      headers: _authHeaders(token),
+      body: jsonEncode({'alertId': alertId}),
+    );
+  }
 
-  /// Request live human support.
+  static Future<void> testAlert() async {
+    final token = await _getToken();
+    await http.post(
+      Uri.parse('$_baseUrl/test-alert'),
+      headers: _authHeaders(token),
+    );
+  }
+
+  // ─── Support ───────────────────────────────────────
   static Future<void> requestSupport() async {
     final token = await _getToken();
     final res = await http.post(
       Uri.parse('$_baseUrl/support-request'),
       headers: _authHeaders(token),
     );
-    if (res.statusCode != 200) throw Exception('Support request failed: ${res.body}');
+    if (res.statusCode != 200) {
+      throw Exception('Support request failed: ${res.body}');
+    }
   }
 
-  // ─── Media Upload (R2) ─────────────────────────────────────────────────────
-
-  /// Upload a file to Cloudflare R2 via the backend.
-  /// Returns { publicUrl: String, fileName: String }
-  static Future<Map<String, dynamic>> uploadMedia(XFile file, {String type = 'chat'}) async {
+  // ─── Media Upload (R2) ─────────────────────────────
+  static Future<Map<String, dynamic>> uploadMedia(
+    XFile file, {
+    String type = 'chat',
+  }) async {
     final token = await _getToken();
-    final request = http.MultipartRequest('POST', Uri.parse('$_baseUrl/upload-media'));
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('$_baseUrl/upload-media'),
+    );
     request.headers['Authorization'] = 'Bearer $token';
     request.fields['type'] = type;
-    request.files.add(await http.MultipartFile.fromPath('file', file.path));
+    request.files
+        .add(await http.MultipartFile.fromPath('file', file.path));
 
     final streamedRes = await request.send();
     final res = await http.Response.fromStream(streamedRes);
-    if (res.statusCode != 200) throw Exception('Upload failed: ${res.body}');
+    if (res.statusCode != 200) {
+      throw Exception('Upload failed: ${res.body}');
+    }
     return jsonDecode(res.body);
   }
 
-  // ─── Patient Data ──────────────────────────────────────────────────────────
-
-  /// Get patient sensor history (admin use).
-  static Future<Map<String, dynamic>> getPatientData(
-    String targetUserId, {
-    String type = 'all',
-    int limit = 50,
-  }) async {
-    final token = await _getToken();
-    final uri = Uri.parse('$_baseUrl/patient-data')
-        .replace(queryParameters: {'userId': targetUserId, 'type': type, 'limit': '$limit'});
-    final res = await http.get(uri, headers: _authHeaders(token));
-    if (res.statusCode != 200) throw Exception('Patient data failed: ${res.body}');
-    return jsonDecode(res.body);
-  }
-
-  // ─── FCM Token ─────────────────────────────────────────────────────────────
-
-  /// Save FCM token to backend after login.
+  // ─── FCM Token ─────────────────────────────────────
   static Future<void> saveFcmToken(String fcmToken) async {
     final token = await _getToken();
     await http.post(

@@ -4,6 +4,8 @@
 import { useRouter } from 'next/navigation'
 import { AnimatePresence } from 'framer-motion'
 import { CheckCircle2, ChevronRight, HeartPulse, Phone, Search, ShieldCheck, Siren, Users } from 'lucide-react'
+import ActivityFeed from '@/components/activity'
+import { TriageBoard } from '@/components/ai/triage'
 import { ALERT } from '@/components/alert-meta'
 import { EcgTrace } from '@/components/ecg-trace'
 import { AlertRow, ago } from '@/components/staff/parts'
@@ -13,9 +15,11 @@ import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Card, Empty, Head, Kpi, PageHead, Problem } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
 import { actions, useAlerts, usePatients, useRequests } from '@/lib/data'
-import { countByDay } from '@/lib/vitals'
+import { byOrder, isActiveNow } from '@/lib/order'
+import { countByDay, focusIds, isCurrent } from '@/lib/vitals'
 
 const PILL = { green: 'bg-green/12 text-green', beige: 'bg-[#efdcb2] text-bronze', red: 'bg-red/12 text-red', dim: 'bg-black/[0.06] text-muted', ink: 'bg-night text-card' }
 
@@ -28,14 +32,15 @@ export default function Overview() {
   const { data: alerts } = useAlerts()
   const { data: requests } = useRequests()
 
-  const active = alerts?.filter((a) => a.status === 'active') ?? []
-  const resolved = alerts?.filter((a) => a.status === 'resolved') ?? []
+  // only people signed in within the last three hours (and any open SOS) are shown as needing attention
+  const watched = focusIds(patients ?? [], alerts ?? [], now)
+  const active = alerts?.filter((a) => a.status === 'active' && watched.has(a.patient_id)) ?? []
+  const resolved = alerts?.filter((a) => a.status === 'resolved' && watched.has(a.patient_id)) ?? []
   const resolvedToday = alerts?.filter((a) => a.resolved_at && new Date(a.resolved_at).toDateString() === new Date(now).toDateString()).length
   const feeds = patients?.map((p) => ({ p, ...readFeed(p, now) })) ?? []
   const live = feeds.filter((f) => f.state === 'live')
   const off = feeds.filter((f) => f.state === 'off').length
   const avg = live.length ? Math.round(live.reduce((s, f) => s + (f.vitals?.bpm ?? 0), 0) / live.length) : null
-  const newThisWeek = patients?.filter((p) => now - Date.parse(p.created_at) < 7 * 86_400_000).length ?? 0
   const pending = admin ? (requests?.filter((r) => r.status === 'pending').length ?? 0) : 0
   const hour = new Date(now).getHours()
   // red alerts first, and within a colour the one that has waited longest
@@ -43,8 +48,9 @@ export default function Overview() {
   const urgentMeta = urgent ? ALERT[urgent.type] ?? ALERT.general : null
   // live monitors first, critical readings at the very top
   const rank = (f: (typeof feeds)[number]) => (f.state === 'live' ? (bpmTone(f.vitals?.bpm, f.p) === 'red' ? 0 : 1) : f.p.needs_support ? 2 : 3)
-  const ordered = [...feeds].sort((a, b) => rank(a) - rank(b))
-  const watch = ordered.find((f) => f.state === 'live') ?? ordered[0]
+  // people using the app now come first
+  const people = feeds.filter((f) => watched.has(f.p.id)).sort(byOrder('active', now, (f) => f.p, rank))
+  const watch = [...people].sort((a, b) => rank(a) - rank(b))[0]
   const week = countByDay(alerts ?? [], 7, new Date(now))
   const queue = [...active, ...resolved].slice(0, 5)
 
@@ -57,9 +63,10 @@ export default function Overview() {
         : <LiquidButton onClick={() => router.push(`${base}/alerts`)}><Siren className="size-4" />Alert history</LiquidButton>}
     </PageHead>
     {error && <Problem message={error} />}
+    {patients && alerts && <TriageBoard patients={patients} alerts={alerts} now={now} onOpen={openPatient} />}
 
     <div className="dash">
-      <div className="grid [grid-area:s1]"><Kpi icon={Users} tone="green" label={admin ? 'Patients' : 'My patients'} value={patients?.length} foot={`+${newThisWeek} this week`} onClick={() => router.push(`${base}/patients`)} /></div>
+      <div className="grid [grid-area:s1]"><Kpi icon={Users} tone="green" label={admin ? 'Patients' : 'My patients'} value={patients?.length} foot={`${patients?.filter((p) => isCurrent(p, now)).length ?? 0} active in 3 h`} onClick={() => router.push(`${base}/patients`)} /></div>
       <div className="grid [grid-area:s2]"><Kpi icon={Siren} tone={active.length ? 'red' : 'beige'} delay={0.05} label="Active alerts" value={alerts && active.length} foot={active.length ? 'Needs attention' : 'All clear'} onClick={() => router.push(`${base}/alerts`)} /></div>
       <div className="grid [grid-area:s3]"><Kpi icon={HeartPulse} tone="ink" delay={0.1} still label="Average heart rate" value={avg} suffix="bpm" foot={`${live.length} monitor${live.length === 1 ? '' : 's'} live`} onClick={() => router.push(`${base}/ecg`)} /></div>
       <div className="grid [grid-area:s4]"><Kpi icon={CheckCircle2} delay={0.15} label="Resolved today" value={resolvedToday} foot="Alerts marked safe" /></div>
@@ -87,15 +94,15 @@ export default function Overview() {
 
       <div className="flex min-w-0 flex-col gap-4 [grid-area:sd]">
         <Card delay={0.1} className="flex-1">
-          <Head title={admin ? 'Patients' : 'My patients'}><LiquidButton size="sm" onClick={() => openSearch()}><Search className="size-3.5" />Find</LiquidButton></Head>
-          {!patients ? <Loading /> : patients.length === 0 ? <Empty icon={Users} title="No patients yet" text={admin ? undefined : 'An administrator assigns patients to you.'} /> : (
+          <Head title={admin ? 'Patients' : 'My patients'} sub="Signed in within 3 hours"><LiquidButton size="sm" onClick={() => openSearch()}><Search className="size-3.5" />Find</LiquidButton></Head>
+          {!patients ? <Loading /> : people.length === 0 ? <Empty icon={Users} title={patients.length ? 'Nobody active' : 'No patients yet'} text={patients.length ? 'No one has signed in during the last 3 hours.' : admin ? undefined : 'An administrator assigns patients to you.'} /> : (
             <ul className="space-y-1">
-              {ordered.slice(0, 6).map(({ p, state, vitals }) => (
+              {people.slice(0, 6).map(({ p, state, vitals }) => (
                 <li key={p.id}>
                   <button type="button" onClick={() => openPatient(p.id)} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-1.5 text-left transition-colors hover:bg-sand/40">
                     <Avatar name={p.name} url={p.avatar_url} size={38} />
-                    <span className="min-w-0 flex-1"><b className="block truncate text-sm">{p.name}</b><span className="block truncate text-xs text-muted">{p.needs_support ? 'Asking for support' : `Seen ${ago(p.last_active, now)}`}</span></span>
-                    <span className={cn('rounded-lg px-2 py-1 font-mono text-xs font-bold whitespace-nowrap', PILL[vitals ? bpmTone(vitals.bpm, p) : FEED[state].tone])}>{vitals?.bpm ?? FEED[state].label}</span>
+                    <span className="min-w-0 flex-1"><b className="block truncate text-sm">{p.name}</b><span className="block truncate text-xs text-muted">{p.needs_support ? 'Asking for support' : isActiveNow(p, now) ? 'Active now' : `Seen ${ago(p.last_active, now)}`}</span></span>
+                    <span className={cn('rounded-lg px-2 py-1 font-mono text-xs font-bold whitespace-nowrap', PILL[vitals ? bpmTone(vitals.bpm, p) : FEED[state].tone])}>{vitals?.bpm != null ? <RollingNumber value={vitals.bpm} className="!text-current" /> : FEED[state].label}</span>
                   </button>
                 </li>
               ))}
@@ -106,8 +113,8 @@ export default function Overview() {
         <section className="swirl rounded-[24px] p-4 sm:p-5">
           <p className="text-[19px] font-semibold">Live monitor</p>
           <p className="truncate text-xs text-beige">{watch?.state === 'live' ? watch.p.name : 'No monitor is live right now'}</p>
-          <p className="mt-3 font-display text-[44px] leading-none font-bold">{watch?.vitals?.bpm ?? '--'}<span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
-          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} className="mt-3 !h-20" />
+          <p className="mt-3 font-display text-[44px] leading-none font-bold"><RollingNumber value={watch?.vitals?.bpm ?? null} fallback="Off" className="!text-current" /><span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
+          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} measured={watch?.vitals?.source === 'device' ? watch.p.id : undefined} className="mt-3 !h-20" />
           <LiquidButton variant="beige" size="sm" className="mt-3 w-full" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
         </section>
       </div>
@@ -118,6 +125,8 @@ export default function Overview() {
           <div className="space-y-2"><AnimatePresence initial={false}>{queue.map((a, i) => <AlertRow key={a.id} alert={a} index={i} />)}</AnimatePresence></div>
         )}
       </Card>
+
+      <ActivityFeed className="[grid-area:af]" />
 
       <Card delay={0.25} className="flex flex-col [grid-area:mc]">
         <Head title="Monitoring coverage" sub={`${patients?.length ?? 0} patients`} />

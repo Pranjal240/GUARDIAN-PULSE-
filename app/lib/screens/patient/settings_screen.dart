@@ -1,10 +1,14 @@
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:firebase_database/firebase_database.dart';
-import '../../core/constants.dart';
-import '../../providers/sensor_providers.dart';
+import '../../core/app_colors.dart';
+import '../../core/app_constants.dart';
+import '../../core/app_fonts.dart';
+import '../../services/auth_service.dart';
 import '../../services/database_service.dart';
+import '../../providers/user_profile_provider.dart';
+import '../../widgets/gradient_button.dart';
+import '../auth_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   final String userId;
@@ -15,331 +19,261 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  String _selectedMode = 'normal';
-  bool _isSaving = false;
-
-  final _nameCtrl = TextEditingController();
-  final _phoneCtrl = TextEditingController();
-  final _emergencyCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadProfile();
-  }
-
-  Future<void> _loadProfile() async {
-    final profile = await DatabaseService.instance.getProfile(widget.userId);
-    if (profile != null && mounted) {
-      setState(() {
-        _nameCtrl.text = profile['name'] as String? ?? '';
-        _phoneCtrl.text = profile['phone'] as String? ?? '';
-        _emergencyCtrl.text = profile['emergencyContact1Phone'] as String? ?? '';
-        _selectedMode = profile['mode'] as String? ?? 'normal';
-      });
-    }
-  }
-
-  Future<void> _saveProfile() async {
-    setState(() => _isSaving = true);
-    try {
-      await DatabaseService.instance.updateProfile(widget.userId, {
-        'name': _nameCtrl.text.trim(),
-        'phone': _phoneCtrl.text.trim(),
-        'emergencyContact1Phone': _emergencyCtrl.text.trim(),
-        'mode': _selectedMode,
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile saved successfully'),
-            backgroundColor: kSuccessGreen,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: kAlertRed),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _phoneCtrl.dispose();
-    _emergencyCtrl.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final isPiOn = ref.watch(isPiConnectedProvider(widget.userId));
     final profileAsync = ref.watch(userProfileProvider(widget.userId));
 
     return Scaffold(
-      backgroundColor: kBgApp,
+      backgroundColor: AppColors.bgPrimary,
       appBar: AppBar(
         title: const Text('Settings'),
         automaticallyImplyLeading: false,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(kPad),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── Profile Header ───────────────────────
-            profileAsync.when(
-              data: (profile) => _ProfileHeader(
-                name: profile?['name'] as String? ?? 'User',
-                email: profile?['email'] as String? ?? '',
-              ).animate().fade(duration: 400.ms),
-              loading: () => const CircularProgressIndicator(color: kBeige),
-              error: (_, __) => const SizedBox(),
-            ),
+      body: profileAsync.when(
+        loading: () => const Center(
+          child: CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation(AppColors.accentBeige),
+          ),
+        ),
+        error: (e, _) => Center(
+          child:
+              Text('Error loading settings', style: AppFonts.body()),
+        ),
+        data: (profile) {
+          final name = profile?['name'] as String? ?? 'Patient';
+          final email = profile?['email'] as String? ?? '';
+          final mode = profile?['mode'] as String? ?? kModeNormal;
 
-            const SizedBox(height: 24),
-
-            // ── Profile Edit ─────────────────────────
-            _sectionLabel('Profile'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _nameCtrl,
-              style: const TextStyle(color: kTextPrimary),
-              decoration: const InputDecoration(
-                labelText: 'Full Name',
-                prefixIcon: Icon(Icons.person_outline),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _phoneCtrl,
-              style: const TextStyle(color: kTextPrimary),
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Phone Number',
-                prefixIcon: Icon(Icons.phone_outlined),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _emergencyCtrl,
-              style: const TextStyle(color: kTextPrimary),
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Emergency Contact Phone',
-                prefixIcon: Icon(Icons.emergency_outlined),
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // ── Monitoring Mode ──────────────────────
-            _sectionLabel('Monitoring Mode'),
-            const SizedBox(height: 12),
-
-            Row(
-              children: [
-                _ModeCard(
-                  icon: '🟢',
-                  label: 'Normal',
-                  value: 'normal',
-                  selected: _selectedMode,
-                  onTap: () => setState(() => _selectedMode = 'normal'),
-                ),
-                const SizedBox(width: kPadSm),
-                _ModeCard(
-                  icon: '🌙',
-                  label: 'Sleep',
-                  value: 'sleep',
-                  selected: _selectedMode,
-                  onTap: () => setState(() => _selectedMode = 'sleep'),
-                ),
-                const SizedBox(width: kPadSm),
-                _ModeCard(
-                  icon: '🧠',
-                  label: 'Parkinson',
-                  value: 'parkinson',
-                  selected: _selectedMode,
-                  onTap: () => setState(() => _selectedMode = 'parkinson'),
-                ),
-              ],
-            ).animate(delay: 200.ms).fade(),
-
-            const SizedBox(height: 24),
-
-            // ── Device Status ────────────────────────
-            _sectionLabel('Device Status'),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: kCardDecoration,
-              child: Row(
-                children: [
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: isPiOn ? kSuccessGreen : kTextMuted,
-                      shape: BoxShape.circle,
-                      boxShadow: isPiOn
-                          ? [BoxShadow(color: kSuccessGreen.withOpacity(0.5), blurRadius: 6)]
-                          : null,
+          return ListView(
+            padding: const EdgeInsets.all(kPad),
+            children: [
+              // ── Profile Card ──────────────────────
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: AppColors.cardBox,
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: AppColors.oliveHigh,
+                      child: Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        style: AppFonts.heading(size: 24),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    isPiOn ? 'Raspberry Pi — Connected' : 'Raspberry Pi — Offline',
-                    style: TextStyle(
-                      color: isPiOn ? kSuccessGreen : kTextMuted,
-                      fontWeight: FontWeight.w500,
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name,
+                              style: AppFonts.heading(size: 18)),
+                          const SizedBox(height: 4),
+                          Text(email,
+                              style: AppFonts.bodySmall()),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 28),
-
-            // ── Save Button ──────────────────────────
-            GestureDetector(
-              onTap: _isSaving ? null : _saveProfile,
-              child: Container(
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [kBeige, kBeigeMuted]),
-                  borderRadius: BorderRadius.circular(kBtnRadius),
-                  boxShadow: [BoxShadow(color: kBeige.withOpacity(0.3), blurRadius: 16)],
+                  ],
                 ),
-                child: Center(
-                  child: _isSaving
-                      ? const CircularProgressIndicator(color: kBgApp, strokeWidth: 2)
-                      : const Text(
-                          'Save Changes',
-                          style: TextStyle(
-                            color: kBgApp,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
+              ),
+
+              const SizedBox(height: 20),
+
+              // ── Monitoring Mode ───────────────────
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: AppColors.cardBox,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Monitoring Mode',
+                        style: AppFonts.sectionTitle()),
+                    const SizedBox(height: 12),
+                    ...['normal', 'sleep', 'parkinson'].map((m) {
+                      return RadioListTile<String>(
+                        value: m,
+                        groupValue: mode,
+                        onChanged: (v) async {
+                          if (v != null) {
+                            await DatabaseService.instance
+                                .updateMode(widget.userId, v);
+                          }
+                        },
+                        title: Text(
+                          m.toUpperCase(),
+                          style: AppFonts.body(
+                            weight: mode == m
+                                ? FontWeight.w600
+                                : FontWeight.normal,
                           ),
                         ),
+                        subtitle: Text(
+                          _modeDescription(m),
+                          style: AppFonts.bodySmall(),
+                        ),
+                        activeColor: AppColors.accentBeige,
+                        contentPadding: EdgeInsets.zero,
+                        secondary: Icon(
+                          _modeIcon(m),
+                          color: _modeColor(m),
+                        ),
+                      );
+                    }),
+                  ],
                 ),
-              ).animate(delay: 300.ms).fade(),
-            ),
+              ),
 
-            const SizedBox(height: 40),
-          ],
-        ),
-      ),
-    );
-  }
+              const SizedBox(height: 20),
 
-  Widget _sectionLabel(String text) => Row(
-        children: [
-          Container(
-            width: 3,
-            height: 16,
-            decoration: BoxDecoration(color: kBeige, borderRadius: BorderRadius.circular(2)),
-          ),
-          const SizedBox(width: 8),
-          Text(text,
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w600, color: kTextAccent)),
-        ],
-      );
-}
+              // ── Emergency Contact Info ────────────
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: AppColors.cardBox,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Emergency Contacts',
+                        style: AppFonts.sectionTitle()),
+                    const SizedBox(height: 12),
+                    _ContactRow(
+                      label: 'Contact 1',
+                      name: profile?['emergencyContact1Name']
+                              as String? ??
+                          '--',
+                      phone: profile?['emergencyContact1Phone']
+                              as String? ??
+                          '--',
+                    ),
+                    if (profile?['emergencyContact2Name'] != null)
+                      _ContactRow(
+                        label: 'Contact 2',
+                        name: profile?['emergencyContact2Name']
+                                as String? ??
+                            '--',
+                        phone: profile?['emergencyContact2Phone']
+                                as String? ??
+                            '--',
+                      ),
+                  ],
+                ),
+              ),
 
-class _ProfileHeader extends StatelessWidget {
-  final String name;
-  final String email;
-  const _ProfileHeader({required this.name, required this.email});
+              const SizedBox(height: 20),
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(kPad),
-      decoration: kCardDecoration,
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 30,
-            backgroundColor: kOlive,
-            child: Text(
-              name.isNotEmpty ? name[0].toUpperCase() : 'U',
-              style: const TextStyle(
-                  fontSize: 24, fontWeight: FontWeight.bold, color: kBeige),
-            ),
-          ),
-          const SizedBox(width: 16),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 17,
-                      color: kTextPrimary)),
-              const SizedBox(height: 2),
-              Text(email, style: const TextStyle(fontSize: 12, color: kTextMuted)),
+              // ── About ─────────────────────────────
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: AppColors.cardBox,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('About', style: AppFonts.sectionTitle()),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Guardian Pulse v1.0.0',
+                      style: AppFonts.body(
+                          color: AppColors.textSecond),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Real-time medical monitoring system',
+                      style: AppFonts.bodySmall(),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              // Logout button
+              GradientButton(
+                label: 'Sign Out',
+                icon: Icons.logout_rounded,
+                onTap: () async {
+                  await AuthService.instance.signOut(context);
+                  if (context.mounted) {
+                    Navigator.of(context).pushAndRemoveUntil(
+                      MaterialPageRoute(
+                          builder: (_) => const AuthScreen()),
+                      (route) => false,
+                    );
+                  }
+                },
+              ),
+
+              const SizedBox(height: 40),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
+
+  String _modeDescription(String mode) {
+    switch (mode) {
+      case 'sleep':
+        return 'Optimized for sleep monitoring';
+      case 'parkinson':
+        return 'Enhanced tremor & motion detection';
+      default:
+        return 'Standard cardiac monitoring';
+    }
+  }
+
+  IconData _modeIcon(String mode) {
+    switch (mode) {
+      case 'sleep':
+        return Icons.bedtime_rounded;
+      case 'parkinson':
+        return Icons.psychology_rounded;
+      default:
+        return Icons.favorite_rounded;
+    }
+  }
+
+  Color _modeColor(String mode) {
+    switch (mode) {
+      case 'sleep':
+        return AppColors.infoBlue;
+      case 'parkinson':
+        return AppColors.infoPurple;
+      default:
+        return AppColors.okGreen;
+    }
+  }
 }
 
-class _ModeCard extends StatelessWidget {
-  final String icon, label, value, selected;
-  final VoidCallback onTap;
-
-  const _ModeCard({
-    required this.icon,
+class _ContactRow extends StatelessWidget {
+  final String label;
+  final String name;
+  final String phone;
+  const _ContactRow({
     required this.label,
-    required this.value,
-    required this.selected,
-    required this.onTap,
+    required this.name,
+    required this.phone,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isSelected = value == selected;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: isSelected ? kBeige.withOpacity(0.1) : kBgCard,
-            borderRadius: BorderRadius.circular(kCardRadius),
-            border: Border.all(
-              color: isSelected ? kBeige : kOliveMuted,
-              width: isSelected ? 2 : 1,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          const Icon(Icons.person_outline,
+              size: 18, color: AppColors.textMuted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$label: $name',
+                    style: AppFonts.body(size: 13)),
+                Text(phone, style: AppFonts.bodySmall()),
+              ],
             ),
-            boxShadow: isSelected
-                ? [BoxShadow(color: kBeige.withOpacity(0.2), blurRadius: 16)]
-                : null,
           ),
-          child: Column(
-            children: [
-              Text(icon, style: const TextStyle(fontSize: 22)),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: isSelected ? kBeige : kTextSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }

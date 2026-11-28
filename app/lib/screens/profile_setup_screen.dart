@@ -1,19 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_database/firebase_database.dart';
-import '../core/constants.dart';
+import 'package:google_fonts/google_fonts.dart';
+import '../core/app_colors.dart';
+import '../core/app_constants.dart';
+import '../services/auth_service.dart';
 import '../services/database_service.dart';
-import '../widgets/logo_widget.dart';
-import 'patient/patient_home_screen.dart';
+import '../widgets/gradient_button.dart';
+import 'splash_screen.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
-  final String userId;
-  final String email;
-
-  const ProfileSetupScreen({
-    super.key,
-    required this.userId,
-    required this.email,
-  });
+  const ProfileSetupScreen({super.key});
 
   @override
   State<ProfileSetupScreen> createState() => _ProfileSetupScreenState();
@@ -23,278 +18,342 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
-  final _contact1NameCtrl = TextEditingController();
-  final _contact1PhoneCtrl = TextEditingController();
-  final _contact1EmailCtrl = TextEditingController();
-  final _contact2NameCtrl = TextEditingController();
-  final _contact2PhoneCtrl = TextEditingController();
-  bool _agreed = false;
-  bool _isLoading = false;
+  final _ec1NameCtrl = TextEditingController();
+  final _ec1PhoneCtrl = TextEditingController();
+  final _ec1EmailCtrl = TextEditingController();
+  final _ec2NameCtrl = TextEditingController();
+  final _ec2PhoneCtrl = TextEditingController();
+  bool _authorized = false;
+  bool _loading = false;
 
   @override
   void dispose() {
-    for (final c in [
-      _nameCtrl, _phoneCtrl, _contact1NameCtrl, _contact1PhoneCtrl,
-      _contact1EmailCtrl, _contact2NameCtrl, _contact2PhoneCtrl,
-    ]) {
-      c.dispose();
-    }
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _ec1NameCtrl.dispose();
+    _ec1PhoneCtrl.dispose();
+    _ec1EmailCtrl.dispose();
+    _ec2NameCtrl.dispose();
+    _ec2PhoneCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (!_agreed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please agree to the terms to continue.'),
-          backgroundColor: kAlertRed,
-        ),
-      );
-      return;
-    }
+  bool get _canSubmit =>
+      _nameCtrl.text.trim().isNotEmpty &&
+      _phoneCtrl.text.trim().isNotEmpty &&
+      _ec1NameCtrl.text.trim().isNotEmpty &&
+      _ec1PhoneCtrl.text.trim().isNotEmpty &&
+      _ec1EmailCtrl.text.trim().isNotEmpty &&
+      _authorized;
 
-    setState(() => _isLoading = true);
+  Future<void> _submit() async {
+    if (!_canSubmit || _loading) return;
+    setState(() => _loading = true);
+
+    final userId = AuthService.instance.getUserId(context);
+    final email = AuthService.instance.getUserEmail(context);
+
+    if (userId == null) return;
+
     try {
-      await DatabaseService.instance.writeProfile(widget.userId, {
-        'userId': widget.userId,
-        'email': widget.email,
-        'role': kRolePatient,
+      await DatabaseService.instance.createProfile(userId, {
         'name': _nameCtrl.text.trim(),
         'phone': _phoneCtrl.text.trim(),
-        'mode': 'normal',
-        'emergencyContact1Name': _contact1NameCtrl.text.trim(),
-        'emergencyContact1Phone': _contact1PhoneCtrl.text.trim(),
-        'emergencyContact1Email': _contact1EmailCtrl.text.trim(),
-        'emergencyContact2Name': _contact2NameCtrl.text.trim(),
-        'emergencyContact2Phone': _contact2PhoneCtrl.text.trim(),
-        'consentGiven': true,
-        'createdAt': ServerValue.timestamp,
+        'emergencyContact1Name': _ec1NameCtrl.text.trim(),
+        'emergencyContact1Phone': _ec1PhoneCtrl.text.trim(),
+        'emergencyContact1Email': _ec1EmailCtrl.text.trim(),
+        'emergencyContact2Name': _ec2NameCtrl.text.trim(),
+        'emergencyContact2Phone': _ec2PhoneCtrl.text.trim(),
+        'role': kRolePatient,
+        'mode': kModeNormal,
+        'approved': false,
+        'email': email ?? '',
       });
 
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => PatientHomeScreen(userId: widget.userId),
-        ),
-      );
+      if (mounted) {
+        // Navigate to awaiting approval
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const _AwaitingApprovalView()),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Failed to save profile: $e'),
-            backgroundColor: kAlertRed,
+            backgroundColor: AppColors.alertRed,
           ),
         );
+        setState(() => _loading = false);
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: kBgApp,
+      backgroundColor: AppColors.bgPrimary,
       appBar: AppBar(
-        backgroundColor: kBgApp,
-        elevation: 0,
-        title: const GuardianPulseLogo(height: 32, showText: true),
-        centerTitle: true,
+        title: const Text('Complete Your Profile'),
         automaticallyImplyLeading: false,
       ),
       body: Form(
         key: _formKey,
-        child: SingleChildScrollView(
+        child: ListView(
           padding: const EdgeInsets.all(kPad),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Header ────────────────────────────────
-              const Text(
-                'Set up your profile',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: kTextPrimary,
+          children: [
+            // Step indicator
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.accentBeige.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(50),
+              ),
+              child: Text(
+                'Step 1 of 1',
+                style: GoogleFonts.inter(
+                  color: AppColors.accentBeige,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
+                textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 4),
-              const Text(
-                'This information helps us protect you better.',
-                style: TextStyle(fontSize: 13, color: kTextSecondary),
-              ),
+            ),
 
-              const SizedBox(height: 28),
+            const SizedBox(height: 24),
 
-              // ── Personal Info ───────────────────────
-              _sectionLabel('Personal Information'),
-              const SizedBox(height: 12),
-              _buildField('Full Name', _nameCtrl, Icons.person_outline,
-                  validator: _required),
-              const SizedBox(height: 12),
-              _buildField('Phone Number (+91)', _phoneCtrl, Icons.phone_outlined,
-                  keyboardType: TextInputType.phone,
-                  validator: _required),
+            // Full Name
+            _buildField(
+              controller: _nameCtrl,
+              label: 'Full Name',
+              hint: 'Enter your full name',
+              icon: Icons.person_outline,
+              required: true,
+            ),
 
-              const SizedBox(height: 24),
+            // Phone
+            _buildField(
+              controller: _phoneCtrl,
+              label: 'Phone Number',
+              hint: '+91 XXXXX XXXXX',
+              icon: Icons.phone_outlined,
+              keyboard: TextInputType.phone,
+              required: true,
+            ),
 
-              // ── Emergency Contact 1 ─────────────────
-              _sectionLabel('Emergency Contact 1 *'),
-              const SizedBox(height: 12),
-              _buildField('Name', _contact1NameCtrl, Icons.person_outline,
-                  validator: _required),
-              const SizedBox(height: 12),
-              _buildField('Phone', _contact1PhoneCtrl, Icons.phone_outlined,
-                  keyboardType: TextInputType.phone,
-                  validator: _required),
-              const SizedBox(height: 12),
-              _buildField('Email', _contact1EmailCtrl, Icons.email_outlined,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: _required),
+            const SizedBox(height: 8),
+            _divider('Emergency Contacts'),
+            const SizedBox(height: 12),
 
-              const SizedBox(height: 24),
+            _buildField(
+              controller: _ec1NameCtrl,
+              label: 'Contact 1 Name',
+              hint: 'Emergency contact name',
+              icon: Icons.person_add_outlined,
+              required: true,
+            ),
+            _buildField(
+              controller: _ec1PhoneCtrl,
+              label: 'Contact 1 Phone',
+              hint: '+91 XXXXX XXXXX',
+              icon: Icons.phone_outlined,
+              keyboard: TextInputType.phone,
+              required: true,
+            ),
+            _buildField(
+              controller: _ec1EmailCtrl,
+              label: 'Contact 1 Email',
+              hint: 'emergency@email.com',
+              icon: Icons.email_outlined,
+              keyboard: TextInputType.emailAddress,
+              required: true,
+            ),
+            _buildField(
+              controller: _ec2NameCtrl,
+              label: 'Contact 2 Name (optional)',
+              hint: 'Second contact name',
+              icon: Icons.person_add_outlined,
+            ),
+            _buildField(
+              controller: _ec2PhoneCtrl,
+              label: 'Contact 2 Phone (optional)',
+              hint: '+91 XXXXX XXXXX',
+              icon: Icons.phone_outlined,
+              keyboard: TextInputType.phone,
+            ),
 
-              // ── Emergency Contact 2 (optional) ──────
-              _sectionLabel('Emergency Contact 2 (optional)'),
-              const SizedBox(height: 12),
-              _buildField('Name', _contact2NameCtrl, Icons.person_outline),
-              const SizedBox(height: 12),
-              _buildField('Phone', _contact2PhoneCtrl, Icons.phone_outlined,
-                  keyboardType: TextInputType.phone),
+            const SizedBox(height: 8),
+            _divider('Authorization'),
+            const SizedBox(height: 12),
 
-              const SizedBox(height: 28),
-
-              // ── Agreement ────────────────────────────
-              GestureDetector(
-                onTap: () => setState(() => _agreed = !_agreed),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        color: _agreed ? kBeige : Colors.transparent,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: _agreed ? kBeige : kOliveMuted,
-                          width: 1.5,
-                        ),
+            // Authorization checkbox
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: AppColors.cardBox,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Checkbox(
+                    value: _authorized,
+                    onChanged: (v) =>
+                        setState(() => _authorized = v ?? false),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'I authorize Guardian Pulse to contact emergency services and my emergency contacts if a medical emergency is detected',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        color: AppColors.textSecond,
+                        height: 1.5,
                       ),
-                      child: _agreed
-                          ? const Icon(Icons.check, size: 14, color: kBgApp)
-                          : null,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'I agree to Guardian Pulse\'s Terms of Service, '
-                        'Privacy Policy, and consent to health data monitoring.',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: kTextSecondary,
-                          height: 1.5,
-                        ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 32),
+
+            // Submit button
+            GradientButton(
+              label: 'Get Started →',
+              loading: _loading,
+              onTap: _canSubmit ? _submit : null,
+            ),
+
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildField({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    required IconData icon,
+    TextInputType? keyboard,
+    bool required = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextField(
+        controller: controller,
+        keyboardType: keyboard,
+        style: const TextStyle(color: AppColors.textPrimary),
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: '$label${required ? " *" : ""}',
+          hintText: hint,
+          prefixIcon: Icon(icon, color: AppColors.textMuted),
+        ),
+      ),
+    );
+  }
+
+  Widget _divider(String text) {
+    return Row(
+      children: [
+        Expanded(
+            child: Divider(color: AppColors.oliveMid.withValues(alpha: 0.5))),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
+            text,
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.accentBeige,
+            ),
+          ),
+        ),
+        Expanded(
+            child: Divider(color: AppColors.oliveMid.withValues(alpha: 0.5))),
+      ],
+    );
+  }
+}
+
+class _AwaitingApprovalView extends StatelessWidget {
+  const _AwaitingApprovalView();
+
+  @override
+  Widget build(BuildContext context) {
+    final userId = AuthService.instance.getUserId(context);
+    if (userId == null) return const SizedBox();
+
+    return Scaffold(
+      backgroundColor: AppColors.bgPrimary,
+      body: StreamBuilder(
+        stream: DatabaseService.instance.watchProfile(userId),
+        builder: (context, snapshot) {
+          final profile = snapshot.data;
+          if (profile != null && profile['approved'] == true) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => 
+                    // Import patient_shell would create circular dep so use splash
+                    const SplashScreen(),
+                ),
+              );
+            });
+          }
+
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Container(
+                padding: const EdgeInsets.all(32),
+                decoration: AppColors.cardBox,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.hourglass_top_rounded,
+                      size: 56,
+                      color: AppColors.accentBeige,
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Awaiting Admin Approval',
+                      style: GoogleFonts.poppins(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Your account is being reviewed by the admin. You\'ll be redirected automatically once approved.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.inter(
+                        fontSize: 14,
+                        color: AppColors.textSecond,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    const SizedBox(
+                      width: 32,
+                      height: 32,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        valueColor:
+                            AlwaysStoppedAnimation(AppColors.accentBeige),
                       ),
                     ),
                   ],
                 ),
               ),
-
-              const SizedBox(height: 32),
-
-              // ── Submit ───────────────────────────────
-              GestureDetector(
-                onTap: _isLoading ? null : _saveProfile,
-                child: Container(
-                  height: 52,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [kBeige, kBeigeMuted],
-                    ),
-                    borderRadius: BorderRadius.circular(kBtnRadius),
-                    boxShadow: [
-                      BoxShadow(
-                        color: kBeige.withOpacity(0.3),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Center(
-                    child: _isLoading
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: kBgApp,
-                            ),
-                          )
-                        : const Text(
-                            'Get Started →',
-                            style: TextStyle(
-                              color: kBgApp,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 40),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
-
-  Widget _sectionLabel(String text) {
-    return Row(
-      children: [
-        Container(
-          width: 3,
-          height: 16,
-          decoration: BoxDecoration(
-            color: kBeige,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          text,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: kTextAccent,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildField(
-    String label,
-    TextEditingController controller,
-    IconData icon, {
-    TextInputType keyboardType = TextInputType.text,
-    String? Function(String?)? validator,
-  }) {
-    return TextFormField(
-      controller: controller,
-      keyboardType: keyboardType,
-      style: const TextStyle(color: kTextPrimary, fontSize: 14),
-      validator: validator,
-      decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: Icon(icon, size: 18),
-      ),
-    );
-  }
-
-  String? _required(String? v) =>
-      (v == null || v.trim().isEmpty) ? 'Required' : null;
 }

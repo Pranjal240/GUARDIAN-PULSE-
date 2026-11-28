@@ -44,7 +44,7 @@ export default function Access() {
               <motion.li key={r.user_id} layout exit={{ opacity: 0, x: 40 }} className="well p-3">
                 <PersonLine name={r.name ?? r.email ?? 'Unknown'} url={r.avatar_url} sub={`${r.email ?? ''} · wants ${r.requested_role} access · ${ago(r.requested_at)}`}>
                   {r.status === 'pending' ? (
-                    <span className="flex gap-2">
+                    <span className="flex gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
                       <LiquidButton size="sm" variant="accent" onClick={() => actions.reviewRequest(r.user_id, true)}><UserCheck className="size-3.5" />Approve</LiquidButton>
                       <LiquidButton size="sm" variant="destructive" onClick={() => actions.reviewRequest(r.user_id, false)}><XCircle className="size-3.5" />Decline</LiquidButton>
                     </span>
@@ -93,9 +93,9 @@ export default function Access() {
                 </PersonLine>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {assigned?.filter((a) => a.doctor_id === d.id).map((a) => (
-                    <span key={a.patient_id} className="inline-flex items-center gap-1 rounded-full bg-black/[0.07] py-1 pr-1 pl-3 text-xs">
-                      <button type="button" className="cursor-pointer font-semibold hover:text-bronze" onClick={() => openPatient(a.patient_id)}>{name(a.patient_id)}</button>
-                      <button type="button" aria-label={`Remove ${name(a.patient_id)} from ${d.name}`} onClick={() => actions.assignDoctor(d.id, a.patient_id, false)} className="grid size-6 cursor-pointer place-items-center rounded-full hover:bg-red/25"><X className="size-3.5" /></button>
+                    <span key={a.patient_id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-black/[0.07] py-0.5 pr-0.5 pl-3 text-xs">
+                      <button type="button" className="min-h-9 min-w-0 cursor-pointer truncate font-semibold hover:text-bronze" onClick={() => openPatient(a.patient_id)}>{name(a.patient_id)}</button>
+                      <button type="button" aria-label={`Remove ${name(a.patient_id)} from ${d.name}`} onClick={() => actions.assignDoctor(d.id, a.patient_id, false)} className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-red/25"><X className="size-3.5" /></button>
                     </span>
                   ))}
                   {!assigned?.some((a) => a.doctor_id === d.id) && <span className="text-xs text-muted">No patients assigned.</span>}

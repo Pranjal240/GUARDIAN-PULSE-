@@ -1,840 +1,366 @@
 'use client'
 
-/**
- * live-sweep-ecg.tsx — Guardian Pulse Dashboard
- * Real-time 4-second sweep ECG canvas at 500 Hz (2000 points ring buffer).
- * Adapted from Upside Down Labs NPG-Lite-Cardio (Web Bluetooth BLE & WebGL/Canvas).
- * 
- * Features:
- *  - Direct Web Bluetooth Low Energy (BLE) streaming from ESP32-S3 (Zero Wi-Fi noise).
- *  - Dual-mode: Direct BLE (default) + Wi-Fi Cloud fallback.
- *  - Moving write-head (left to right) with 24-sample blank erase gap ahead.
- *  - Precision ECG grid: minor 0.04s, major 0.20s.
- *  - Vertical scale: -1.0 to +1.0 normalized units (with 1x, 1.5x, 2x, 3x, 4x zoom).
- *  - Real-time client-side Pan-Tompkins QRS detection & auto-polarity inversion.
- *  - Red circular markers over detected R-peaks.
- *  - Large live BPM display and heart pulsing animation on beats.
- */
-
-import React, { useEffect, useRef, useState, useCallback } from 'react'
+// The real ECG monitor: a 4 second sweep at 500 Hz, over Bluetooth straight from the sensor
+// or over Wi-Fi through the Railway backend. While nothing is connected it shows `fallback`.
 import { useAuth } from '@clerk/nextjs'
-import {
-  Activity,
-  AlertCircle,
-  Heart,
-  Pause,
-  Play,
-  RefreshCw,
-  ZoomIn,
-  Link as LinkIcon,
-  CheckCircle2,
-  ArrowDownUp,
-  Info,
-  X,
-  Bluetooth,
-  Wifi,
-  Power
-} from 'lucide-react'
+import { ArrowDownUp, Bluetooth, Heart, Pause, Play, Power, Wifi } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Badge, Segment, type Tone } from '@/components/ui/glass'
+import LiquidButton from '@/components/ui/liquid-button'
+import { cn } from '@/lib/cn'
+import { ECG_RELEASE_MS, ECG_SEND_MS, WAVE_POINTS, packetSamples, postedBpm } from '@/lib/ecg-live'
 import { ECGProcessor } from '@/lib/ecg-core/processor'
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'https://guardian-pulse-production.up.railway.app'
 const BACKEND_WS = process.env.NEXT_PUBLIC_BACKEND_WS || 'wss://guardian-pulse-production.up.railway.app'
 
-// NPG-Lite BLE UUIDs
-const NPG_SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b'
-const NPG_DATA_CHAR_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a8'
-const NPG_CONTROL_CHAR_UUID = '0000ff01-0000-1000-8000-00805f9b34fb'
+// NPG-Lite BLE identifiers, as in firmware/guardian_ecg_s3
+const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b'
+const DATA = 'beb5483e-36e1-4688-b7f5-ea07361b26a8'
+const CONTROL = '0000ff01-0000-1000-8000-00805f9b34fb'
+// Nordic UART, used by other ESP32 firmware
+const UART = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
+const UART_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
+const UART_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
 
-// Nordic UART Service (NUS) BLE UUIDs (fallback for alternate ESP32 firmware)
-const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
-const NUS_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
-const NUS_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const sendReport = (body: object, keepalive = false) =>
+  fetch('/api/ecg/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive })
 
-const BUFFER_SIZE = 2000 // 4 seconds at 500 Hz
-const GAP_SAMPLES = 24   // 24-sample blank gap ahead of write head
+const SAMPLES = 2000 // 4 seconds at 500 Hz
+const GAP = 24       // blank samples ahead of the write head
+const SILENT_MS = 3000
 
-export function LiveSweepECG({ className }: { className?: string }) {
-  const { getToken, isSignedIn } = useAuth()
+type Status = 'off' | 'connecting' | 'live' | 'poor'
+const STATUS: Record<Exclude<Status, 'off'>, { label: string; tone: Tone }> = {
+  connecting: { label: 'Waiting for signal', tone: 'beige' },
+  live: { label: 'Live signal', tone: 'green' },
+  poor: { label: 'No contact', tone: 'red' },
+}
+const ZOOM = ['1', '2', '3', '4'] as const
 
-  // Mode Selection: 'ble' (default, low noise) or 'wifi'
-  const [streamMode, setStreamMode] = useState<'ble' | 'wifi'>('ble')
+export function LiveSweepECG({ className, fallback, onReading, sync = false }: {
+  className?: string
+  /** shown while no monitor is connected */
+  fallback?: ReactNode
+  /** undefined: no monitor. null: connected, no trustworthy heart rate. number: measured heart rate. */
+  onReading?: (bpm: number | null | undefined) => void
+  /** send the heart rate to the care team; only for the signed-in patient's own monitor */
+  sync?: boolean
+}) {
+  const { getToken } = useAuth()
+  const [status, setStatus] = useState<Status>('off')
+  const [bpm, setBpm] = useState<number | null>(null)
+  const [source, setSource] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [beat, setBeat] = useState(false)
+  const [paused, setPaused] = useState(false)
+  const [flip, setFlip] = useState(false)
+  const [zoom, setZoom] = useState<(typeof ZOOM)[number]>('2')
+  const [pairing, setPairing] = useState(false)
+  const [busy, setBusy] = useState(false)
 
-  // Connection & Device States
-  const [deviceState, setDeviceState] = useState<'disconnected' | 'connecting' | 'live' | 'poor_signal'>('disconnected')
-  const [connectedName, setConnectedName] = useState<string>('')
-  const [liveBpm, setLiveBpm] = useState<number | null>(null)
-  const [heartFlash, setHeartFlash] = useState(false)
-  const [isPaused, setIsPaused] = useState(false)
-  const [zoom, setZoom] = useState<number>(2.0) // default 2x zoom for clear clinical view
-  const [invertLead, setInvertLead] = useState<boolean>(false)
-  const [autoInverted, setAutoInverted] = useState<boolean>(false)
-  const [showPlacementInfo, setShowPlacementInfo] = useState<boolean>(false)
-  const [bleError, setBleError] = useState<string | null>(null)
+  const view = useRef({ paused, flip, zoom })
+  useEffect(() => { view.current = { paused, flip, zoom } }, [paused, flip, zoom])
+  const trace = useRef(new Float32Array(SAMPLES))
+  const peaks = useRef(new Uint8Array(SAMPLES))
+  const head = useRef(0)
+  const lastData = useRef(0)
+  const beatTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const attempt = useRef(0) // a newer connect or a disconnect cancels whatever is still in flight
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Web Bluetooth has no bundled types
+  const ble = useRef<any>(null)
+  const socket = useRef<WebSocket | null>(null)
+  const link = useRef({ started: false, sentAt: 0 }) // what the server has been told about this connection
 
-  // Wi-Fi pairing state
-  const [pairedDeviceId, setPairedDeviceId] = useState<string | null>(null)
-  const [inputDeviceId, setInputDeviceId] = useState('')
-  const [inputClaimCode, setInputClaimCode] = useState('')
-  const [pairError, setPairError] = useState<string | null>(null)
-  const [pairingLoading, setPairingLoading] = useState(false)
-
-  // Canvas & Sweep Buffers
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const isPausedRef = useRef(false)
-  isPausedRef.current = isPaused
-
-  const zoomRef = useRef(2.0)
-  zoomRef.current = zoom
-
-  const invertLeadRef = useRef(false)
-  invertLeadRef.current = invertLead
-
-  const ringBuffer = useRef<Float32Array>(new Float32Array(BUFFER_SIZE))
-  const rPeakBuffer = useRef<Uint8Array>(new Uint8Array(BUFFER_SIZE))
-  const writeHead = useRef<number>(0)
-  const flashTimer = useRef<NodeJS.Timeout | null>(null)
-
-  // Client-Side Signal Processing Pipeline
-  const processorRef = useRef<ECGProcessor>(new ECGProcessor({ sampleRate: 500 }))
-
-  // BLE Refs
-  const bleDeviceRef = useRef<any>(null)
-  const gattServerRef = useRef<any>(null)
-  const dataCharRef = useRef<any>(null)
-  const controlCharRef = useRef<any>(null)
-
-  // Wi-Fi WebSocket Ref
-  const wsRef = useRef<WebSocket | null>(null)
-
-  // ─── 1. BLE Connection Handler (NPG-Lite & Nordic UART Dual Protocol) ────────
-  const connectBLE = async () => {
-    setBleError(null)
-    setDeviceState('connecting')
-
-    try {
-      const nav = typeof navigator !== 'undefined' ? (navigator as any) : null
-      if (!nav || !nav.bluetooth) {
-        throw new Error('Web Bluetooth is not supported in this browser. Please open in Google Chrome, Microsoft Edge, or Opera.')
-      }
-
-      console.log('[BLE] Requesting Bluetooth Device...')
-      // acceptAllDevices: true ensures Chrome displays every BLE device without filtering out names
-      const device = await nav.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: [NPG_SERVICE_UUID, NUS_SERVICE_UUID]
-      })
-
-      device.addEventListener('gattserverdisconnected', onBleDisconnected)
-      bleDeviceRef.current = device
-      setConnectedName(device.name || 'BioAmp-ECG')
-
-      // Windows Chrome GATT discovery retry loop (handles OS-level GATT enumeration latency)
-      let service: any = null
-      let dataChar: any = null
-      let controlChar: any = null
-      let isNus = false
-
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          console.log(`[BLE] Connecting to GATT server (attempt ${attempt}/3)...`)
-          const server = await device.gatt.connect()
-          gattServerRef.current = server
-          await new Promise((r) => setTimeout(r, 350)) // allow OS GATT enumeration
-
-          // Try official NPG-Lite service first
-          try {
-            service = await server.getPrimaryService(NPG_SERVICE_UUID)
-            dataChar = await service.getCharacteristic(NPG_DATA_CHAR_UUID)
-            controlChar = await service.getCharacteristic(NPG_CONTROL_CHAR_UUID)
-            isNus = false
-            console.log('[BLE] NPG-Lite Service connected!')
-            break
-          } catch (npgErr) {
-            console.log('[BLE] NPG service not found, checking Nordic UART Service (NUS)...')
-            service = await server.getPrimaryService(NUS_SERVICE_UUID)
-            dataChar = await service.getCharacteristic(NUS_TX_CHAR_UUID)
-            try {
-              controlChar = await service.getCharacteristic(NUS_RX_CHAR_UUID)
-            } catch {}
-            isNus = true
-            console.log('[BLE] Nordic UART Service (NUS) connected!')
-            break
-          }
-        } catch (err) {
-          console.warn(`[BLE] GATT attempt ${attempt} failed:`, err)
-          try { device.gatt?.disconnect() } catch {}
-          if (attempt === 3) throw err
-          await new Promise((r) => setTimeout(r, attempt * 600))
-        }
-      }
-
-      dataCharRef.current = dataChar
-      controlCharRef.current = controlChar
-
-      // Reset processor and circular buffers
-      processorRef.current.reset()
-      ringBuffer.current.fill(0)
-      rPeakBuffer.current.fill(0)
-      writeHead.current = 0
-
-      // Subscribe to BLE notifications
-      dataChar.addEventListener('characteristicvaluechanged', handleBleNotification)
-      await dataChar.startNotifications()
-
-      // Send START command if control characteristic is available
-      if (controlChar) {
-        try {
-          await controlChar.writeValue(new TextEncoder().encode('START'))
-        } catch (e) {
-          console.warn('[BLE] Could not send START command (device may auto-stream):', e)
-        }
-      }
-
-      console.log(`[BLE] Streaming started (${isNus ? 'NUS' : 'NPG-Lite'} protocol)`)
-      setDeviceState('live')
-    } catch (err: any) {
-      console.error('[BLE] Connection error:', err)
-      if (err.name !== 'NotFoundError') {
-        setBleError(err.message || 'Failed to connect to Bluetooth device. Ensure device is powered on.')
-      }
-      setDeviceState('disconnected')
+  const push = (value: number) => {
+    trace.current[head.current] = value
+    peaks.current[head.current] = 0
+    head.current = (head.current + 1) % SAMPLES
+  }
+  // a beat is reported shortly after it happens: mark the tallest of the latest samples
+  const markBeat = () => {
+    let top = (head.current + SAMPLES - 1) % SAMPLES
+    for (let back = 2; back <= 100; back++) {
+      const i = (head.current + SAMPLES - back) % SAMPLES
+      if (trace.current[i] > trace.current[top]) top = i
     }
+    peaks.current[top] = 1
+    setBeat(true)
+    clearTimeout(beatTimer.current)
+    beatTimer.current = setTimeout(() => setBeat(false), 200)
   }
 
-  const processSampleValue = (rawADC: number) => {
-    const clamped = Math.max(0, Math.min(4095, rawADC))
-    const out = processorRef.current.processSample(clamped)
-
-    const head = writeHead.current
-    rPeakBuffer.current[head] = 0 // clear stale peak flag for this slot
-    ringBuffer.current[head] = out.filtered
-    writeHead.current = (head + 1) % BUFFER_SIZE
-
-    if (out.isRPeak) {
-      if (out.rPeakIndex !== null) {
-        const peakSlot = ((out.rPeakIndex % BUFFER_SIZE) + BUFFER_SIZE) % BUFFER_SIZE
-        rPeakBuffer.current[peakSlot] = 1
-      }
-      setHeartFlash(true)
-      if (flashTimer.current) clearTimeout(flashTimer.current)
-      flashTimer.current = setTimeout(() => setHeartFlash(false), 200)
-      if (out.bpm !== null) setLiveBpm(out.bpm)
-    }
-
-    if (out.isInverted) {
-      setAutoInverted(true)
-    }
+  // driven by the sensor's own data, so a background tab cannot stall it
+  const report = (good: boolean, rate: number | null) => {
+    if (!sync) return
+    const s = link.current, now = Date.now()
+    if (now - s.sentAt > ECG_RELEASE_MS) s.started = false // first data, or after a silence long enough to disconnect
+    if (now - s.sentAt < ECG_SEND_MS || (!s.started && !good)) return
+    s.sentAt = now
+    const sign = view.current.flip ? -1 : 1
+    const wave = Array.from({ length: WAVE_POINTS }, (_, i) => {
+      const v = sign * trace.current[(head.current + i * (SAMPLES / WAVE_POINTS)) % SAMPLES]
+      return Math.round(Math.max(-4, Math.min(4, v)) * 1000) / 1000
+    })
+    sendReport({ bpm: good ? postedBpm(rate) : null, start: !s.started, wave })
+      .then(async (res) => { if ((await res.json()).ok) s.started = true })
+      .catch(() => null) // the next report tries again
   }
 
-  const handleBleNotification = (event: any) => {
-    if (isPausedRef.current) return
-    const dataView: DataView = event.target.value
-    const len = dataView.byteLength
-    if (len === 0) return
-
-    // 1. NUS Packet format: 0xC7, 0x7C sync header + 2-byte ADC samples
-    if (len >= 5 && dataView.getUint8(0) === 0xC7 && dataView.getUint8(1) === 0x7C) {
-      // 36-byte NUS frame contains up to 16 samples
-      for (let offset = 3; offset + 2 <= len; offset += 2) {
-        const rawCh0 = (dataView.getUint8(offset) << 8) | dataView.getUint8(offset + 1)
-        processSampleValue(rawCh0)
-      }
-      return
-    }
-
-    // 2. NPG-Lite Block format: 7 bytes per sample (Byte 0: counter, Bytes 1-2: CH0 big-endian)
-    const sampleLen = 7
-    if (len >= sampleLen) {
-      for (let offset = 0; offset + sampleLen <= len; offset += sampleLen) {
-        const rawCh0 = dataView.getInt16(offset + 1, false) // big-endian
-        processSampleValue(rawCh0)
-      }
-      return
-    }
-
-    // 3. Raw 2-byte fallback
-    if (len >= 2) {
-      const rawCh0 = dataView.getUint16(0, false)
-      processSampleValue(rawCh0)
-    }
-  }
-
-  const disconnectBLE = async () => {
-    try {
-      if (controlCharRef.current) {
-        try {
-          await controlCharRef.current.writeValue(new TextEncoder().encode('STOP'))
-        } catch {}
-      }
-      if (dataCharRef.current) {
-        try {
-          await dataCharRef.current.stopNotifications()
-        } catch {}
-      }
-      if (gattServerRef.current && gattServerRef.current.connected) {
-        gattServerRef.current.disconnect()
-      }
-    } catch (e) {
-      console.error('Error during BLE disconnect:', e)
-    } finally {
-      onBleDisconnected()
-    }
-  }
-
-  const onBleDisconnected = () => {
-    setDeviceState('disconnected')
-    setLiveBpm(null)
-    bleDeviceRef.current = null
-    gattServerRef.current = null
-    dataCharRef.current = null
-    controlCharRef.current = null
-  }
-
-  // ─── 2. Wi-Fi WebSocket Stream (Secondary / Remote Fallback) ────────────────
-  const connectToLiveStream = useCallback(async () => {
-    try {
-      if (wsRef.current) {
-        wsRef.current.close()
-        wsRef.current = null
-      }
-
-      const token = await getToken()
-      if (!token) return
-
-      const ticketRes = await fetch(`${BACKEND_URL}/api/ecg/ticket`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
-      })
-
-      if (!ticketRes.ok) {
-        setDeviceState('disconnected')
-        return
-      }
-
-      const { ticket } = await ticketRes.json()
-      const ws = new WebSocket(`${BACKEND_WS}/ws/live?ticket=${ticket}`)
-      wsRef.current = ws
-
-      ws.onopen = () => {
-        setDeviceState('connecting')
-      }
-
-      ws.onmessage = (event) => {
-        if (isPausedRef.current) return
-        try {
-          const msg = JSON.parse(event.data)
-          if (msg.type === 'STATUS') {
-            setDeviceState(msg.online ? 'live' : 'disconnected')
-            if (!msg.online) setLiveBpm(null)
-          } else if (msg.type === 'ECG_FRAME') {
-            setDeviceState(msg.signalGood ? 'live' : 'poor_signal')
-            if (msg.bpm !== null) setLiveBpm(msg.bpm)
-            if (msg.isInverted !== undefined) setAutoInverted(msg.isInverted)
-
-            if (msg.hasRPeak && msg.signalGood) {
-              setHeartFlash(true)
-              if (flashTimer.current) clearTimeout(flashTimer.current)
-              flashTimer.current = setTimeout(() => setHeartFlash(false), 200)
-            }
-
-            const samples = msg.filtered || []
-            for (let i = 0; i < samples.length; i++) {
-              const head = writeHead.current
-              ringBuffer.current[head] = samples[i]
-              rPeakBuffer.current[head] = (msg.hasRPeak && i === Math.floor(samples.length / 2)) ? 1 : 0
-              writeHead.current = (head + 1) % BUFFER_SIZE
-            }
-          }
-        } catch (e) {
-          console.error('Frame error:', e)
-        }
-      }
-
-      ws.onclose = () => setDeviceState('disconnected')
-      ws.onerror = () => setDeviceState('disconnected')
-    } catch (err) {
-      console.error('Wi-Fi stream error:', err)
-      setDeviceState('disconnected')
-    }
-  }, [getToken])
-
-  const handleClaim = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setPairError(null)
-    setPairingLoading(true)
-
-    try {
-      const token = await getToken()
-      const res = await fetch(`${BACKEND_URL}/api/device/claim`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          deviceId: inputDeviceId.trim(),
-          claimCode: inputClaimCode.trim()
-        })
-      })
-
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to claim device')
-
-      setPairedDeviceId(data.deviceId)
-      setInputDeviceId('')
-      setInputClaimCode('')
-      connectToLiveStream()
-    } catch (err: any) {
-      setPairError(err.message)
-    } finally {
-      setPairingLoading(false)
-    }
-  }
-
-  // ─── 3. Canvas Sweep Animation Loop (60 FPS) ─────────────────────────────────
+  const disconnect = useCallback(() => {
+    attempt.current++
+    if (link.current.sentAt) sendReport({ end: true }, true).catch(() => null)
+    link.current = { started: false, sentAt: 0 }
+    const device = ble.current, ws = socket.current
+    ble.current = socket.current = null
+    device?.gatt?.disconnect() // the sensor stops sampling when the link drops
+    ws?.close()
+    clearTimeout(beatTimer.current)
+    setStatus('off'); setBpm(null); setBeat(false); setPaused(false)
+  }, [])
+  useEffect(() => disconnect, [disconnect])
   useEffect(() => {
-    let animationId: number
+    window.addEventListener('pagehide', disconnect) // closing the tab counts as disconnecting
+    return () => window.removeEventListener('pagehide', disconnect)
+  }, [disconnect])
 
-    const render = () => {
-      const canvas = canvasRef.current
-      if (!canvas) {
-        animationId = requestAnimationFrame(render)
-        return
-      }
+  const begin = (name: string) => {
+    disconnect()
+    trace.current.fill(0); peaks.current.fill(0); head.current = 0
+    setError(null); setPairing(false); setSource(name); setStatus('connecting')
+    return attempt.current
+  }
+  const fail = (id: number, message: string | null) => {
+    if (id !== attempt.current) return
+    disconnect()
+    setError(message)
+  }
 
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        animationId = requestAnimationFrame(render)
-        return
-      }
-
-      const width = canvas.width
-      const height = canvas.height
-      const currentHead = writeHead.current
-      const currentZoom = zoomRef.current
-
-      // ── Background & Precision ECG Grid ──
-      ctx.fillStyle = '#0a0e0c'
-      ctx.fillRect(0, 0, width, height)
-
-      // ECG Grid: Small square = 0.04s (20 samples), Large square = 0.20s (100 samples)
-      const minorPx = (width / BUFFER_SIZE) * 20
-      const majorPx = minorPx * 5
-
-      // Minor grid
-      ctx.strokeStyle = 'rgba(235, 87, 87, 0.16)'
-      ctx.lineWidth = 0.5
-      ctx.beginPath()
-      for (let x = 0; x < width; x += minorPx) {
-        ctx.moveTo(x, 0)
-        ctx.lineTo(x, height)
-      }
-      for (let y = 0; y < height; y += minorPx) {
-        ctx.moveTo(0, y)
-        ctx.lineTo(width, y)
-      }
-      ctx.stroke()
-
-      // Major grid
-      ctx.strokeStyle = 'rgba(235, 87, 87, 0.36)'
-      ctx.lineWidth = 1.0
-      ctx.beginPath()
-      for (let x = 0; x < width; x += majorPx) {
-        ctx.moveTo(x, 0)
-        ctx.lineTo(x, height)
-      }
-      for (let y = 0; y < height; y += majorPx) {
-        ctx.moveTo(0, y)
-        ctx.lineTo(width, y)
-      }
-      ctx.stroke()
-
-      // ── Draw CRT Glowing Emerald ECG Sweep Trace ──
-      ctx.strokeStyle = '#00E676'
-      ctx.lineWidth = 2.0
-      ctx.shadowColor = '#00E676'
-      ctx.shadowBlur = 4
-      ctx.beginPath()
-
-      let isDrawing = false
-
-      for (let i = 0; i < BUFFER_SIZE; i++) {
-        // Blank erase gap ahead of moving write head
-        const distAhead = (i - currentHead + BUFFER_SIZE) % BUFFER_SIZE
-        if (distAhead < GAP_SAMPLES) {
-          isDrawing = false
-          continue
-        }
-
-        const x = (i / BUFFER_SIZE) * width
-        const rawSample = ringBuffer.current[i]
-        const sampleVal = rawSample * currentZoom
-        const y = (height / 2) - (sampleVal * (height * 0.42))
-
-        if (!isDrawing) {
-          ctx.moveTo(x, y)
-          isDrawing = true
-        } else {
-          ctx.lineTo(x, y)
+  const connectBluetooth = async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bluetooth = (navigator as any).bluetooth
+    if (!bluetooth) { setError('This browser has no Web Bluetooth. Use Chrome or Edge on a computer or Android phone.'); return }
+    const id = begin('Bluetooth')
+    try {
+      // every device is listed: ESP32 boards do not all advertise a recognisable name
+      const device = await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE, UART] })
+      if (id !== attempt.current) return
+      ble.current = device
+      let data, control
+      // Windows can need a moment, and more than one try, before the services appear
+      for (let tries = 1; ; tries++) {
+        try {
+          const server = await device.gatt.connect()
+          await pause(350)
+          try {
+            const service = await server.getPrimaryService(SERVICE)
+            data = await service.getCharacteristic(DATA)
+            control = await service.getCharacteristic(CONTROL)
+          } catch {
+            const service = await server.getPrimaryService(UART)
+            data = await service.getCharacteristic(UART_TX)
+            control = await service.getCharacteristic(UART_RX).catch(() => null)
+          }
+          break
+        } catch (e) {
+          device.gatt.disconnect()
+          if (tries === 3 || id !== attempt.current) throw e
+          await pause(tries * 600)
         }
       }
-      ctx.stroke()
-      ctx.shadowBlur = 0
-
-      // ── Draw Red R-Peak Markers ──
-      for (let i = 0; i < BUFFER_SIZE; i++) {
-        const distAhead = (i - currentHead + BUFFER_SIZE) % BUFFER_SIZE
-        if (distAhead < GAP_SAMPLES) continue
-
-        if (rPeakBuffer.current[i] === 1) {
-          const x = (i / BUFFER_SIZE) * width
-          const rawSample = ringBuffer.current[i]
-          const sampleVal = rawSample * currentZoom
-          const y = (height / 2) - (sampleVal * (height * 0.42))
-
-          ctx.fillStyle = '#ff4d4d'
-          ctx.shadowColor = '#ff4d4d'
-          ctx.shadowBlur = 8
-          ctx.beginPath()
-          ctx.arc(x, y, 4.5, 0, 2 * Math.PI)
-          ctx.fill()
-          ctx.shadowBlur = 0
+      if (id !== attempt.current) { device.gatt.disconnect(); return }
+      device.addEventListener('gattserverdisconnected', () => { if (ble.current === device) fail(id, 'The Bluetooth connection was lost.') })
+      const processor = new ECGProcessor({ sampleRate: 500 })
+      data.addEventListener('characteristicvaluechanged', (event: { target: { value: DataView } }) => {
+        if (id !== attempt.current) return
+        let last
+        for (const raw of packetSamples(event.target.value)) {
+          last = processor.processSample(raw)
+          push(last.filtered)
+          if (last.isRPeak && last.signalGood) markBeat()
         }
-      }
-
-      // ── Draw Glowing Vertical Write-Head Marker Line ──
-      const headX = (currentHead / BUFFER_SIZE) * width
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-      ctx.lineWidth = 2.0
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.9)'
-      ctx.shadowBlur = 5
-      ctx.beginPath()
-      ctx.moveTo(headX, 0)
-      ctx.lineTo(headX, height)
-      ctx.stroke()
-      ctx.shadowBlur = 0
-
-      animationId = requestAnimationFrame(render)
+        if (!last) return
+        lastData.current = Date.now()
+        setStatus(last.signalGood ? 'live' : 'poor')
+        setBpm(last.signalGood ? last.bpm : null)
+        report(last.signalGood, last.bpm)
+      })
+      await data.startNotifications()
+      await control?.writeValue(new TextEncoder().encode('START')).catch(() => null) // some firmware streams unasked
+      if (id === attempt.current) setSource(device.name || 'Bluetooth')
+    } catch (e) {
+      const err = e as Error
+      // NotFoundError is the person closing the device chooser
+      fail(id, err.name === 'NotFoundError' ? null : err.message || 'Could not connect over Bluetooth.')
     }
+  }
 
-    render()
+  const backend = async (path: string, body?: object) => fetch(`${BACKEND_URL}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await getToken()}`, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  })
 
-    return () => {
-      cancelAnimationFrame(animationId)
+  const connectWifi = async () => {
+    const id = begin('Wi-Fi')
+    try {
+      const res = await backend('/api/ecg/ticket')
+      const reply = await res.json()
+      if (id !== attempt.current) return
+      if (!res.ok) {
+        if (/no device paired/i.test(reply.error ?? '')) { disconnect(); setPairing(true); return }
+        throw new Error(reply.error || 'The monitor service refused the connection.')
+      }
+      const ws = new WebSocket(`${BACKEND_WS}/ws/live?ticket=${encodeURIComponent(reply.ticket)}`)
+      socket.current = ws
+      ws.onmessage = (event) => {
+        if (id !== attempt.current) return
+        let msg
+        try { msg = JSON.parse(event.data) } catch { return }
+        if (msg.type === 'STATUS' && !msg.online) { setStatus('connecting'); setBpm(null) }
+        if (msg.type !== 'ECG_FRAME') return
+        for (const value of (msg.filtered ?? []) as number[]) push(value)
+        if (msg.hasRPeak && msg.signalGood) markBeat()
+        lastData.current = Date.now()
+        setStatus(msg.signalGood ? 'live' : 'poor')
+        setBpm(msg.signalGood ? msg.bpm : null)
+        report(Boolean(msg.signalGood), msg.bpm)
+      }
+      ws.onclose = () => fail(id, 'The Wi-Fi connection closed.')
+    } catch (e) {
+      fail(id, e instanceof TypeError ? 'Could not reach the monitor service.' : (e as Error).message)
     }
-  }, [deviceState])
+  }
+
+  const pair = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const text = (k: string) => String(form.get(k) ?? '').trim().toUpperCase()
+    setBusy(true); setError(null)
+    try {
+      const res = await backend('/api/device/claim', { deviceId: text('deviceId'), claimCode: text('claimCode') })
+      const reply = await res.json()
+      if (!res.ok) throw new Error(reply.error || 'Could not pair this device.')
+      await connectWifi()
+    } catch (e) {
+      setError(e instanceof TypeError ? 'Could not reach the monitor service.' : (e as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  const connected = status !== 'off'
+
+  // a sensor that goes quiet must not leave its last heart rate on screen
+  useEffect(() => {
+    if (!connected) return
+    const t = setInterval(() => {
+      if (lastData.current && Date.now() - lastData.current > SILENT_MS) { setStatus((s) => (s === 'live' ? 'poor' : s)); setBpm(null) }
+    }, 1000)
+    return () => { clearInterval(t); lastData.current = 0 }
+  }, [connected])
+
+  const reading = !connected ? undefined : status === 'live' ? bpm : null
+  useEffect(() => { onReading?.(reading) }, [reading, onReading])
+
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const el = canvas.current
+    const g = el?.getContext('2d')
+    if (!connected || !el || !g) return
+    let frame = 0
+    const draw = () => {
+      frame = requestAnimationFrame(draw)
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const w = el.clientWidth, h = el.clientHeight
+      const resized = el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)
+      if (view.current.paused && !resized) return
+      if (resized) { el.width = Math.round(w * dpr); el.height = Math.round(h * dpr) }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0)
+      g.clearRect(0, 0, w, h)
+
+      // ECG paper: a large square is 0.2 s, a small one 0.04 s
+      const small = (w / SAMPLES) * 20
+      for (const [step, alpha] of [[small, 0.05], [small * 5, 0.16]]) {
+        g.strokeStyle = `rgba(95, 214, 151, ${alpha})`
+        g.lineWidth = 1
+        g.beginPath()
+        for (let x = 0; x < w; x += step) { g.moveTo(x, 0); g.lineTo(x, h) }
+        for (let y = 0; y < h; y += step) { g.moveTo(0, y); g.lineTo(w, y) }
+        g.stroke()
+      }
+
+      const gain = Number(view.current.zoom) * (view.current.flip ? -1 : 1) * h * 0.42
+      const at = head.current
+      const hidden = (i: number) => (i - at + SAMPLES) % SAMPLES < GAP
+      const y = (i: number) => h / 2 - trace.current[i] * gain
+      g.strokeStyle = '#5fd697'
+      g.lineWidth = 1.8
+      g.lineJoin = g.lineCap = 'round'
+      g.beginPath()
+      let pen = false
+      for (let i = 0; i < SAMPLES; i++) {
+        if (hidden(i)) { pen = false; continue }
+        const x = (i / SAMPLES) * w
+        if (pen) g.lineTo(x, y(i)); else g.moveTo(x, y(i))
+        pen = true
+      }
+      g.stroke()
+      g.fillStyle = '#ff6a60'
+      for (let i = 0; i < SAMPLES; i++) {
+        if (!peaks.current[i] || hidden(i)) continue
+        g.beginPath()
+        g.arc((i / SAMPLES) * w, y(i), 3.5, 0, 2 * Math.PI)
+        g.fill()
+      }
+      g.fillStyle = 'rgba(251, 245, 234, 0.8)'
+      g.fillRect((at / SAMPLES) * w, 0, 1.5, h)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [connected])
 
   return (
-    <div className={`relative overflow-hidden rounded-3xl border border-white/10 bg-[#0d120f]/80 p-5 backdrop-blur-xl shadow-2xl ${className}`}>
-      {/* Header Controls & Status */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
-            <Activity className="size-6 text-emerald-400" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-semibold text-white tracking-wide">Live ECG Sweep Monitor</h3>
-              {connectedName && (
-                <span className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 font-mono text-xs text-muted-foreground flex items-center gap-1">
-                  <Bluetooth className="size-3 text-sky-400" /> {connectedName}
-                </span>
-              )}
-              {autoInverted && (
-                <span
-                  className="flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-400"
-                  title="Lead I electrode polarity was reversed; auto-inversion active"
-                >
-                  <ArrowDownUp className="size-2.5" /> Auto-Polarity
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-zinc-400">500 Hz · 4s Sweep · NPG-Lite BLE & Pan-Tompkins QRS</p>
-          </div>
+    <div className={cn('min-w-0 space-y-3', className)}>
+      {!connected ? (<>
+        {fallback}
+        <div className="well flex flex-wrap items-center gap-2 p-3">
+          <span className="min-w-0 flex-[1_1_12rem]"><b className="block text-sm">ECG monitor</b><span className="text-xs text-muted">Connect the sensor to see the measured signal.</span></span>
+          <LiquidButton size="sm" variant="solid" onClick={connectBluetooth}><Bluetooth className="size-4" />Bluetooth</LiquidButton>
+          <LiquidButton size="sm" onClick={connectWifi}><Wifi className="size-4" />Wi-Fi</LiquidButton>
         </div>
-
-        {/* Live Status Pill & BPM Counter */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/40 px-4 py-2">
-            <Heart className={`size-5 transition-transform duration-150 ${heartFlash ? 'scale-125 text-red-500 fill-red-500' : 'text-zinc-500'}`} />
-            <div>
-              <span className="font-mono text-2xl font-bold text-white">
-                {liveBpm !== null ? liveBpm : '--'}
-              </span>
-              <span className="ml-1 text-xs text-zinc-400">BPM</span>
-            </div>
-          </div>
-
-          {/* Mode Switcher & State Badge */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
-              <button
-                onClick={() => setStreamMode('ble')}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                  streamMode === 'ble' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Bluetooth className="size-3" /> Bluetooth
-              </button>
-              <button
-                onClick={() => setStreamMode('wifi')}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                  streamMode === 'wifi' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <Wifi className="size-3" /> Wi-Fi
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium">
-              {deviceState === 'live' && (
-                <span className="flex items-center gap-1.5 text-emerald-400 border-emerald-500/30 bg-emerald-500/10">
-                  <span className="size-2 rounded-full bg-emerald-400 animate-pulse" /> LIVE STREAM
-                </span>
-              )}
-              {deviceState === 'connecting' && (
-                <span className="flex items-center gap-1.5 text-amber-400 border-amber-500/30 bg-amber-500/10">
-                  <RefreshCw className="size-3 animate-spin" /> CONNECTING
-                </span>
-              )}
-              {deviceState === 'disconnected' && (
-                <span className="flex items-center gap-1.5 text-zinc-400 border-zinc-700 bg-zinc-800/50">
-                  <span className="size-2 rounded-full bg-zinc-500" /> DISCONNECTED
-                </span>
-              )}
-              {deviceState === 'poor_signal' && (
-                <span className="flex items-center gap-1.5 text-amber-400 border-amber-500/30 bg-amber-500/10">
-                  <AlertCircle className="size-3" /> NO CONTACT
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Display Area */}
-      <div className="relative mt-4">
-        {deviceState === 'disconnected' && streamMode === 'ble' ? (
-          /* BLE Connect Card */
-          <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-dashed border-sky-500/20 bg-sky-950/10 p-8 text-center">
-            <div className="flex size-16 items-center justify-center rounded-2xl bg-sky-500/15 border border-sky-500/30 mb-4 shadow-lg shadow-sky-500/10 animate-pulse">
-              <Bluetooth className="size-8 text-sky-400" />
-            </div>
-            <h4 className="text-xl font-bold text-white tracking-wide">Connect NPG-Lite / BioAmp BLE</h4>
-            <p className="mt-2 max-w-md text-xs text-zinc-300 leading-relaxed">
-              Direct low-noise Bluetooth streaming at 500 Hz. Eliminates all Wi-Fi RF power interference on your analog BioAmp ECG signal.
-            </p>
-
-            {bleError && (
-              <div className="mt-3 max-w-md rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-left">
-                <p className="text-xs text-red-300 font-semibold flex items-center gap-1.5">
-                  <AlertCircle className="size-3.5 shrink-0 text-red-400" />
-                  Connection Issue:
-                </p>
-                <p className="mt-1 text-[11px] text-zinc-300">{bleError}</p>
-                <ul className="mt-2 text-[11px] text-zinc-400 list-disc list-inside space-y-0.5">
-                  <li>Ensure Bluetooth is turned <strong>ON</strong> in Windows Settings.</li>
-                  <li>Verify ESP32-S3 is plugged in and powered.</li>
-                  <li>If another tab or app is connected to the ESP32, disconnect it first.</li>
-                </ul>
-              </div>
-            )}
-
-            <button
-              onClick={connectBLE}
-              className="mt-6 flex items-center gap-2.5 rounded-xl bg-sky-500 px-6 py-3 text-sm font-semibold text-black transition-all hover:bg-sky-400 hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-sky-500/25"
-            >
-              <Bluetooth className="size-4" />
-              Connect Bluetooth Device
-            </button>
-            <p className="mt-3 text-[11px] text-zinc-500">
-              Compatible with Google Chrome, Microsoft Edge, and Opera
-            </p>
-          </div>
-        ) : deviceState === 'disconnected' && streamMode === 'wifi' && !pairedDeviceId ? (
-          /* Wi-Fi Pairing Form */
-          <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-black/20 p-8 text-center">
-            <div className="flex size-14 items-center justify-center rounded-full bg-emerald-500/10 border border-emerald-500/20 mb-4">
-              <Wifi className="size-7 text-emerald-400" />
-            </div>
-            <h4 className="text-lg font-semibold text-white">Pair ESP32 via Wi-Fi Cloud</h4>
-            <p className="mt-1 max-w-md text-xs text-zinc-400">
-              Enter hardware Device ID and claim code to stream via Railway cloud backend.
-            </p>
-
-            <form onSubmit={handleClaim} className="mt-6 flex flex-col gap-3 w-full max-w-sm">
-              <input
-                type="text"
-                placeholder="Device ID (e.g. GP-PND08PYD)"
-                value={inputDeviceId}
-                onChange={(e) => setInputDeviceId(e.target.value.toUpperCase())}
-                className="rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Claim Code (e.g. FZR9-2LZL)"
-                value={inputClaimCode}
-                onChange={(e) => setInputClaimCode(e.target.value.toUpperCase())}
-                className="rounded-xl border border-white/10 bg-black/40 px-4 py-2.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
-                required
-              />
-
-              {pairError && (
-                <p className="text-xs text-red-400 flex items-center justify-center gap-1">
-                  <AlertCircle className="size-3.5" /> {pairError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={pairingLoading}
-                className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-semibold text-black transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
-              >
-                {pairingLoading ? <RefreshCw className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-                Pair Wi-Fi Device
-              </button>
-            </form>
-          </div>
-        ) : (
-          /* Live Canvas Sweep View */
-          <div className="relative overflow-hidden rounded-2xl border border-white/10 shadow-inner">
-            <canvas
-              ref={canvasRef}
-              width={1000}
-              height={320}
-              className="w-full h-[320px] block cursor-crosshair"
-            />
-
-            {/* Electrode Placement Modal */}
-            {showPlacementInfo && (
-              <div className="absolute inset-x-4 top-4 z-20 rounded-2xl border border-white/15 bg-[#121915]/95 p-5 backdrop-blur-xl shadow-2xl text-white">
-                <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                  <div className="flex items-center gap-2">
-                    <Activity className="size-5 text-emerald-400" />
-                    <h4 className="font-semibold text-sm">BioAmp EXG Electrode Placement Guide (Lead I)</h4>
-                  </div>
-                  <button
-                    onClick={() => setShowPlacementInfo(false)}
-                    className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <X className="size-4" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 my-4 text-xs">
-                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3">
-                    <div className="flex items-center gap-2 font-bold text-red-400 mb-1">
-                      <span className="size-2 rounded-full bg-red-400" />
-                      Red Cable (IN+)
-                    </div>
-                    <p className="text-zinc-300">Attach to <strong>Right Wrist</strong> (or Right Arm).</p>
-                  </div>
-                  <div className="rounded-xl border border-white/20 bg-black/40 p-3">
-                    <div className="flex items-center gap-2 font-bold text-zinc-200 mb-1">
-                      <span className="size-2 rounded-full bg-zinc-400" />
-                      Black Cable (IN-)
-                    </div>
-                    <p className="text-zinc-300">Attach to <strong>Left Wrist</strong> (or Left Arm).</p>
-                  </div>
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                    <div className="flex items-center gap-2 font-bold text-amber-400 mb-1">
-                      <span className="size-2 rounded-full bg-amber-400" />
-                      Yellow Cable (REF)
-                    </div>
-                    <p className="text-zinc-300">Attach to <strong>Back of Hand</strong> or bony prominence.</p>
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black/40 border border-white/10 p-3 text-xs text-zinc-400 space-y-1">
-                  <p className="text-emerald-400 font-medium">💡 Why were my heartbeats pointing downwards?</p>
-                  <p>
-                    In standard Lead I ECG, reversing the Red and Black electrodes inverts the voltage polarity, causing downward R-peak spikes.
-                    Our system automatically detects and flips this in real time, but you can also use the <strong>Invert</strong> button below or physically swap the Red & Black electrodes on your wrists.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Controls Floating Overlay */}
-            <div className="absolute bottom-3 right-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/75 px-3 py-1.5 backdrop-blur-md">
-              <button
-                onClick={() => setIsPaused(!isPaused)}
-                className="flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white"
-                title={isPaused ? 'Resume Sweep' : 'Pause Sweep'}
-              >
-                {isPaused ? <Play className="size-3.5 text-emerald-400" /> : <Pause className="size-3.5 text-amber-400" />}
-                {isPaused ? 'Resume' : 'Pause'}
-              </button>
-
-              <span className="text-zinc-600">|</span>
-
-              <button
-                onClick={() => {
-                  const nextInvert = !invertLead
-                  setInvertLead(nextInvert)
-                  processorRef.current.setInvert(nextInvert)
-                }}
-                className={`flex items-center gap-1 rounded px-2 py-0.5 text-xs font-mono transition-colors ${
-                  invertLead
-                    ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Manually invert ECG waveform polarity"
-              >
-                <ArrowDownUp className="size-3" />
-                {invertLead ? 'Inverted' : 'Invert'}
-              </button>
-
-              <span className="text-zinc-600">|</span>
-
-              <button
-                onClick={() => setShowPlacementInfo(!showPlacementInfo)}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-mono text-zinc-400 hover:text-white transition-colors"
-                title="View electrode placement guide"
-              >
-                <Info className="size-3 text-sky-400" />
-                Placement
-              </button>
-
-              <span className="text-zinc-600">|</span>
-
-              <div className="flex items-center gap-1">
-                <ZoomIn className="size-3.5 text-zinc-400" />
-                {([1.0, 1.5, 2.0, 3.0, 4.0] as const).map((z) => (
-                  <button
-                    key={z}
-                    onClick={() => setZoom(z)}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                      zoom === z ? 'bg-emerald-500/20 text-emerald-400 font-bold' : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {z}x
-                  </button>
-                ))}
-              </div>
-
-              {streamMode === 'ble' && deviceState === 'live' && (
-                <>
-                  <span className="text-zinc-600">|</span>
-                  <button
-                    onClick={disconnectBLE}
-                    className="flex items-center gap-1 rounded px-2 py-0.5 text-xs font-mono text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors"
-                    title="Disconnect Bluetooth"
-                  >
-                    <Power className="size-3" />
-                    Disconnect
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+        {pairing && (
+          <form onSubmit={pair} className="well flex flex-wrap gap-2 p-3">
+            <p className="w-full text-xs text-muted">Pair your sensor once, using the codes that came with it.</p>
+            <input name="deviceId" required maxLength={11} placeholder="Device ID, GP-XXXXXXXX" aria-label="Device ID" autoComplete="off" className="field min-w-[160px] flex-1 font-mono uppercase" />
+            <input name="claimCode" required maxLength={9} placeholder="Claim code, XXXX-XXXX" aria-label="Claim code" autoComplete="off" className="field min-w-[160px] flex-1 font-mono uppercase" />
+            <LiquidButton type="submit" size="sm" variant="solid" disabled={busy}>Pair and connect</LiquidButton>
+          </form>
         )}
-      </div>
-
-      {/* Safety Notice Footer */}
-      <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500">
-        <p>Lead I / BioAmp EXG Single-Channel Filtered Signal (NPG-Lite Spec)</p>
-        <p className="font-medium text-amber-500/70">⚠️ Not a medical device. Not for clinical diagnosis.</p>
-      </div>
+      </>) : (<>
+        <div className="ecg-dark relative overflow-hidden rounded-2xl">
+          <canvas ref={canvas} className="block h-56 w-full" role="img" aria-label={reading ? `Measured ECG, ${reading} beats per minute` : 'Measured ECG, waiting for a heart rate'} />
+          <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-2">
+            <span className="rounded-lg bg-card"><Badge tone={STATUS[status].tone} live={status === 'live'}>{STATUS[status].label}</Badge></span>
+            <span className="font-mono text-[11px] text-mint">{source}</span>
+          </div>
+          <p className="absolute top-2 right-3 flex items-center gap-2 font-mono text-card">
+            <Heart className={cn('size-4 transition-transform duration-150', beat ? 'scale-125 fill-current text-[#ff6a60]' : 'text-mint')} />
+            <b className="text-3xl leading-none">{reading ?? '--'}</b><small className="text-xs">bpm</small>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <LiquidButton size="sm" aria-pressed={paused} onClick={() => setPaused(!paused)}>{paused ? <Play className="size-4" /> : <Pause className="size-4" />}{paused ? 'Resume' : 'Pause'}</LiquidButton>
+          <LiquidButton size="sm" aria-pressed={flip} onClick={() => setFlip(!flip)}><ArrowDownUp className="size-4" />{flip ? 'Flipped' : 'Flip'}</LiquidButton>
+          <div className="max-sm:w-full"><Segment label="Signal size" value={zoom} onChange={setZoom} options={ZOOM.map((id) => ({ id, label: `${id}×` }))} /></div>
+          <span className="flex-1" />
+          <LiquidButton size="sm" variant="ghost" onClick={disconnect}><Power className="size-4" />Disconnect</LiquidButton>
+        </div>
+      </>)}
+      {error && <p role="alert" className="rounded-2xl border border-red/40 bg-red/10 px-4 py-2.5 text-sm text-blood">{error}</p>}
+      <details className="text-xs text-muted">
+        <summary className="cursor-pointer font-semibold">Where the electrodes go</summary>
+        <p className="mt-1.5 leading-relaxed">Red (IN+) on the right wrist, black (IN−) on the left wrist, yellow (reference) on the back of a hand or another bony spot. If the beats point downwards, swap red and black or press Flip. This single-lead signal is not for diagnosis.</p>
+      </details>
     </div>
   )
 }

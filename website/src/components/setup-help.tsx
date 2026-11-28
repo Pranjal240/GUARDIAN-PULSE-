@@ -51,12 +51,12 @@ function describe(issue: SetupIssue) {
   if (issue.id === 'claim') return {
     icon: KeyRound,
     title: 'Sign-ins are not marked for the database yet',
-    steps: ['Open dashboard.clerk.com and choose this application.', 'Open Integrations → Supabase and press Activate.', 'Sign out here, then sign in again.'],
+    steps: ['Open dashboard.clerk.com/setup/supabase and choose this application.', `Pick the instance that owns ${CLERK_DOMAIN} (a test key means Development, not Production), then press Activate.`, 'Sign out here, then sign in again.'],
   }
   return {
     icon: Database,
     title: 'The database does not trust the sign-in service yet',
-    steps: ['Open the Supabase dashboard → Authentication → Sign In / Providers → Third-party auth.', `Press Add provider → Clerk and enter the domain ${CLERK_DOMAIN}.`, 'Reload this page.'],
+    steps: ['Open the Supabase dashboard → Authentication → Sign In / Providers → Third-party auth.', `Press Add provider → Clerk and enter the domain https://${CLERK_DOMAIN}. A Clerk entry with a different domain (such as the live site’s) does not count.`, 'Reload this page.'],
   }
 }
 

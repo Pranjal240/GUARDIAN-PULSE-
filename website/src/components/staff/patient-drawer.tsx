@@ -2,19 +2,23 @@
 
 // Full record of one patient: live data, alerts, chat, camera, care plan and settings.
 import { motion } from 'framer-motion'
-import { MapPin, Phone, Trash2, X } from 'lucide-react'
+import { Phone, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Outlook } from '@/components/ai/triage'
 import { CameraViewer } from '@/components/camera'
+import { Contacts, Devices } from '@/components/care'
+import { LiveMap, ToldList } from '@/components/emergency'
 import { Chat } from '@/components/chat'
 import { EcgTrace } from '@/components/ecg-trace'
 import { Gauge, Trend } from '@/components/ui/charts'
 import { Loading } from '@/components/ui/ecg-loader'
 import { Avatar, Badge, Head, Segment, Switch } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
-import { Diagnostics, FEED, VitalGrid, bpmTone, readFeed, useNow } from '@/components/vitals'
+import { Diagnostics, FEED, VitalGrid, bpmTone, liveTrendPoints, readFeed, useNow } from '@/components/vitals'
 import {
-  actions, useAlerts, useAssignments, useMedications, useNotes, usePeople, useReadings, type Mode, type Patient,
+  actions, useAlerts, useAssignments, useMedications, useNotes, usePeople, useReadings, useTold, type Mode, type Patient,
 } from '@/lib/data'
+import { analyzePatientVariability } from '@/lib/clinical'
 import { SUPER_ADMIN_EMAIL, type Role } from '@/lib/roles'
 import { AlertRow, MonitorSwitch, ago } from './parts'
 import { useStaff } from './shell'
@@ -56,7 +60,6 @@ export default function PatientDrawer({ id, tab: first, onClose }: { id: string;
               {patient.needs_support && <Badge tone="red" live>Needs help</Badge>}
               <span className="flex-1" />
               {patient.phone && <LiquidButton size="sm" onClick={() => window.location.assign(`tel:${patient.phone}`)}><Phone className="size-3.5" />Call</LiquidButton>}
-              {patient.last_location && <LiquidButton size="sm" onClick={() => window.open(`https://www.google.com/maps?q=${patient.last_location!.lat},${patient.last_location!.lng}`, '_blank', 'noopener')}><MapPin className="size-3.5" />Location · {ago(new Date(patient.last_location.updatedAt).toISOString(), now)}</LiquidButton>}
               {patient.needs_support && <LiquidButton size="sm" variant="accent" onClick={() => actions.endSupport(patient.id)}>End support</LiquidButton>}
             </div>
             <Segment label="Record section" value={tab} onChange={setTab} options={[
@@ -65,6 +68,7 @@ export default function PatientDrawer({ id, tab: first, onClose }: { id: string;
           </header>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 pb-8">
             {patient.camera_active && <CameraViewer patientId={patient.id} name={patient.name} />}
+            {patient.last_location && (tab === 'live' || patient.camera_active) && <LiveMap location={patient.last_location} name={patient.name} now={now} />}
             {tab === 'live' && <Live patient={patient} now={now} />}
             {tab === 'alerts' && <Alerts id={patient.id} />}
             {tab === 'chat' && <ChatTab patient={patient} />}
@@ -79,19 +83,66 @@ export default function PatientDrawer({ id, tab: first, onClose }: { id: string;
 
 function Live({ patient, now }: { patient: Patient; now: number }) {
   const { state, vitals } = readFeed(patient, now)
-  const [range, setRange] = useState<'1' | '24' | '168'>('1')
+  const [range, setRange] = useState<'1' | '24' | '168' | '720' | '2160'>('168')
   const { data: readings } = useReadings(patient.id, Number(range))
+  const { data: patientAlerts } = useAlerts(patient.id)
   const bpm = vitals?.bpm ?? null
+  const analysis = readings
+    ? analyzePatientVariability(patient, readings, vitals, patientAlerts ?? [], now)
+    : null
+  const riskTone = analysis?.riskLevel === 'Stable' ? 'green' : analysis?.riskLevel === 'Monitor' ? 'beige' : 'red'
+
   return (<>
+    <Outlook patient={patient} now={now} />
     <div className="grid gap-4 sm:grid-cols-[260px_minmax(0,1fr)]">
       <div className="well grid place-items-center p-3"><Gauge value={bpm} min={40} max={160} unit="bpm" caption="Heart rate" tone={bpmTone(bpm, patient)} /></div>
-      <div className="flex flex-col justify-center gap-2"><EcgTrace state={state} bpm={bpm} className="h-36" />
+      <div className="flex flex-col justify-center gap-2"><EcgTrace state={state} bpm={bpm} measured={vitals?.source === 'device' ? patient.id : undefined} className="h-36" />
         <p className="text-xs text-muted">Mode: <span className="text-ink capitalize">{patient.mode}</span> · Critical below {patient.bpm_low} or above {patient.bpm_high} bpm</p></div>
     </div>
     <VitalGrid vitals={vitals} state={state} />
     <div className="well p-4">
-      <Head title="Heart rate history"><Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1h' }, { id: '24', label: '24h' }, { id: '168', label: '7d' }]} /></Head>
-      {readings ? <Trend points={readings.map((r) => ({ at: r.recorded_at, value: r.bpm }))} unit="bpm" label="Heart rate history" /> : <Loading />}
+      <Head title="Heart rate history" sub="Longitudinal telemetry across hours, weeks, and months">
+        <Segment label="History range" value={range} onChange={setRange} options={[
+          { id: '1', label: '1h' },
+          { id: '24', label: '24h' },
+          { id: '168', label: '7d' },
+          { id: '720', label: '30d' },
+          { id: '2160', label: '90d' },
+        ]} />
+      </Head>
+      {readings ? <Trend points={liveTrendPoints(readings, vitals)} unit="bpm" label="Heart rate history" /> : <Loading />}
+    </div>
+    <div className="well space-y-3 p-4">
+      <Head title="Variability & clinical analysis" sub={analysis ? `Computed from ${analysis.sampleCount} readings` : 'Analyzing longitudinal readings'}>
+        {analysis && <Badge tone={riskTone}>{analysis.riskLevel} · {analysis.stabilityScore}/100</Badge>}
+      </Head>
+      {!analysis ? <Loading /> : (<>
+        <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {[
+            ['Mean / Std Dev', analysis.meanBpm != null ? `${analysis.meanBpm} ± ${analysis.bpmStdDev} bpm` : '—'],
+            ['Min / Max Pulse', analysis.minBpm != null ? `${analysis.minBpm}–${analysis.maxBpm} bpm` : '—'],
+            ['HRV (RMSSD / SDNN)', analysis.rmssdMs != null ? `${analysis.rmssdMs} / ${analysis.sdnnMs ?? '—'} ms` : '—'],
+            ['pNN50', analysis.pnn50Pct != null ? `${analysis.pnn50Pct}%` : '—'],
+            ['Day / Night Dip', analysis.nocturnalDipPct != null ? `${analysis.dayMeanBpm} / ${analysis.nightMeanBpm} (${analysis.nocturnalDipPct}%)` : '—'],
+            ['Trend / Anomaly', analysis.trendBpmPerWeek != null ? `${analysis.trendBpmPerWeek > 0 ? '+' : ''}${analysis.trendBpmPerWeek}/wk · ${analysis.anomalyRatePct}%` : '—'],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-xl bg-black/[0.045] px-3 py-2">
+              <dt className="text-[10.5px] font-semibold text-muted uppercase">{k}</dt>
+              <dd className="mt-0.5 font-mono text-sm font-bold">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {!!analysis.findings.length && (
+          <ul className="space-y-1 text-xs text-muted">
+            {analysis.findings.map((line) => (
+              <li key={line} className="flex items-start gap-2">
+                <i className="mt-1.5 size-1.5 shrink-0 rounded-full bg-green" />
+                <span>{line}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </>)}
     </div>
     <div className="well p-4"><Head title="Health analysis" /><Diagnostics vitals={vitals} /></div>
   </>)
@@ -99,15 +150,28 @@ function Live({ patient, now }: { patient: Patient; now: number }) {
 
 function Alerts({ id }: { id: string }) {
   const { data } = useAlerts(id)
+  const { data: told } = useTold(id)
   if (!data) return <Loading />
   if (!data.length) return <p className="well p-4 text-sm text-muted">No alerts for this patient.</p>
-  return <div className="space-y-2">{data.map((a, i) => <AlertRow key={a.id} alert={a} index={i} />)}</div>
+  return (
+    <div className="space-y-2">
+      {data.map((a, i) => {
+        const rows = told?.filter((t) => t.alert_id === a.id) ?? []
+        return (
+          <div key={a.id} className="space-y-1.5">
+            <AlertRow alert={a} index={i} />
+            {!!rows.length && <details className="rounded-2xl bg-night p-3 text-card"><summary className="cursor-pointer text-xs font-bold">Who was told ({rows.length})</summary><div className="mt-2"><ToldList rows={rows} /></div></details>}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function ChatTab({ patient }: { patient: Patient }) {
   const { me } = useStaff()
   return (<>
-    <Chat patientId={patient.id} as="support" className="h-[56vh]" />
+    <Chat patientId={patient.id} patient={patient} as="support" className="h-[60dvh] min-h-[420px]" />
     {me.role === 'admin' && (
       <LiquidButton size="sm" variant="destructive" onClick={() => { if (window.confirm(`Permanently delete the whole chat history with ${patient.name}?`)) actions.clearChat(patient.id) }}>
         <Trash2 className="size-3.5" />Clear chat history
@@ -163,6 +227,21 @@ function Care({ id }: { id: string }) {
   </>)
 }
 
+function Details({ patient }: { patient: Patient }) {
+  const [name, setName] = useState(patient.name)
+  const [phone, setPhone] = useState(patient.phone ?? '')
+  return (
+    <form className="well p-4" onSubmit={(e) => { e.preventDefault(); actions.updateProfile(patient.id, name, phone) }}>
+      <Head title="Details" sub="Only administrators can change these for someone else" />
+      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <input className="field" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />
+        <input className="field" type="tel" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone number" aria-label="Phone number" />
+        <LiquidButton type="submit" variant="solid" size="sm">Save</LiquidButton>
+      </div>
+    </form>
+  )
+}
+
 function PatientSettings({ patient, people }: { patient: Patient; people: Patient[] }) {
   const { me } = useStaff()
   const { data: assigned } = useAssignments()
@@ -182,10 +261,9 @@ function PatientSettings({ patient, people }: { patient: Patient; people: Patien
         <input type="range" min={100} max={180} value={high} onChange={(e) => setHigh(Number(e.target.value))} className="mt-2 w-full accent-[#e05252]" /></label>
       <LiquidButton variant="solid" size="sm" onClick={() => actions.saveSettings(patient.id, mode, low, high)}>Save settings</LiquidButton>
     </section>
-    <section className="well p-4 text-sm"><Head title="Contacts" />
-      <p><span className="text-muted">Phone:</span> {patient.phone || 'Not added'}</p>
-      <p className="mt-1"><span className="text-muted">Emergency contact:</span> {patient.emergency_contact || '112'}</p>
-    </section>
+    {me.role === 'admin' ? <Details patient={patient} /> : <section className="well p-4 text-sm"><Head title="Phone" /><p>{patient.phone || 'Not added'}</p></section>}
+    <section className="well p-4"><Contacts patientId={patient.id} editable={me.role === 'admin'} /></section>
+    <section className="well p-4"><Devices patientId={patient.id} editable={me.role === 'admin'} /></section>
     {me.role === 'admin' && (<>
       <section className="well p-4">
         <Head title="Assigned doctors" sub="Assigned doctors can see and care for this patient" />

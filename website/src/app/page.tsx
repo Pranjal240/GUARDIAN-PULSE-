@@ -27,7 +27,7 @@ export default function Landing() {
   return (
     <div className="relative overflow-x-clip">
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-6">
-        <div className="pointer-events-auto mx-auto flex max-w-6xl items-center gap-3 rounded-full border border-black/10 bg-card py-2 pr-2 pl-2.5 shadow-[0_14px_34px_-18px_rgba(0,0,0,0.55)]">
+        <div className="pointer-events-auto mx-auto flex max-w-6xl items-center gap-3 frost frost-cream rounded-full py-2 pr-2 pl-2.5">
           <Image src="/logo/mark.png" alt="" width={38} height={38} className="rounded-full" priority />
           <span className="font-display text-base font-extrabold tracking-tight sm:text-lg">Guardian <span className="text-green">Pulse</span></span>
           <nav className="ml-auto hidden items-center gap-1 md:flex">
@@ -44,14 +44,15 @@ export default function Landing() {
       <div className="relative isolate pb-28">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10"><PerspectiveGrid className="h-full" gridSize={40} fadeRadius={90} /><div className="aurora absolute inset-0" /></div>
 
-        <section aria-label="At a glance" className="mx-auto grid pt-20 max-w-6xl grid-cols-2 gap-4 px-4 md:grid-cols-4">
+        <section aria-label="At a glance" className="relative isolate mx-auto grid pt-20 max-w-6xl grid-cols-2 gap-4 px-4 md:grid-cols-4">
+          <div aria-hidden="true" className="glow-bed pointer-events-none absolute inset-x-0 -bottom-16 top-4 -z-10" />
           {[
-            { v: 12, l: 'vital signals tracked', c: 'glass' },
-            { v: 5, l: 'condition types flagged', c: 'ink-card' },
-            { v: 5, s: 's', l: 'between live updates', c: 'beige-card' },
-            { v: 1, l: 'tap to send an SOS', c: 'red-card' },
+            { v: 12, l: 'vital signals tracked', c: 'frost-cream' },
+            { v: 5, l: 'condition types flagged', c: 'frost-ink' },
+            { v: 5, s: 's', l: 'between live updates', c: 'frost-beige' },
+            { v: 1, l: 'tap to send an SOS', c: 'frost-red' },
           ].map((s) => (
-            <motion.div key={s.l} {...rise} className={cn('rounded-[24px] p-6', s.c)}>
+            <motion.div key={s.l} {...rise} className={cn('frost rounded-[24px] p-5 sm:p-6', s.c)}>
               <div className="font-display text-5xl font-extrabold sm:text-6xl"><StatsCounter value={s.v} suffix={s.s} /></div>
               <p className="mt-2 text-sm font-semibold opacity-80">{s.l}</p>
             </motion.div>
@@ -60,19 +61,20 @@ export default function Landing() {
 
         <section id="panels" className="mx-auto max-w-6xl scroll-mt-24 px-4 pt-24">
           <motion.h2 {...rise} className="text-4xl leading-[1.02] font-extrabold sm:text-6xl">One platform, <span className="text-green">three panels.</span></motion.h2>
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <div className="relative isolate mt-10 grid gap-4 md:grid-cols-3">
+            <div aria-hidden="true" className="glow-bed pointer-events-none absolute -inset-x-6 -inset-y-10 -z-10" />
             {[
-              { icon: UserRound, t: 'Patient', c: 'beige-card', b: 'solid' as const, d: ['Your vitals and heart rhythm', 'SOS and support in one tap', 'Medication from your care team'] },
-              { icon: Stethoscope, t: 'Doctor', c: 'green-card', b: 'beige' as const, d: ['Only your assigned patients', 'Live readings and alert history', 'Clinical notes and prescriptions'] },
-              { icon: ShieldCheck, t: 'Administrator', c: 'ink-card', b: 'beige' as const, d: ['Monitoring switches for everyone', 'Access approvals and doctor assignment', 'Analytics and a full activity record'] },
+              { icon: UserRound, t: 'Patient', c: 'frost-beige', b: 'solid' as const, d: ['Your vitals and heart rhythm', 'SOS and support in one tap', 'Medication from your care team'] },
+              { icon: Stethoscope, t: 'Doctor', c: 'frost-green', b: 'beige' as const, d: ['Only your assigned patients', 'Live readings and alert history', 'Clinical notes and prescriptions'] },
+              { icon: ShieldCheck, t: 'Administrator', c: 'frost-ink', b: 'beige' as const, d: ['Monitoring switches for everyone', 'Access approvals and doctor assignment', 'Analytics and a full activity record'] },
             ].map((p, i) => (
-              <motion.article key={p.t} {...rise} transition={{ ...rise.transition, delay: i * 0.1 }} whileHover={{ y: -8 }} className={cn('flex flex-col rounded-[28px] p-7 shadow-[0_26px_50px_-28px_rgba(40,25,8,0.6)]', p.c)}>
+              <motion.article key={p.t} {...rise} transition={{ ...rise.transition, delay: i * 0.1 }} whileHover={{ y: -8 }} className={cn('frost flex flex-col rounded-[28px] p-6 sm:p-7', p.c)}>
                 <p.icon className="size-9" />
                 <h3 className="mt-5 text-3xl font-bold">{p.t}</h3>
                 <ul className="mt-4 mb-7 space-y-3 text-[15px]">
                   {p.d.map((line) => <li key={line} className="flex gap-3"><i className="mt-2 size-1.5 shrink-0 rounded-full bg-current" /><span className="opacity-90">{line}</span></li>)}
                 </ul>
-                <LiquidButton variant={p.b} className="mt-auto" onClick={enter}>{isSignedIn ? 'Open my panel' : `Sign in as ${p.t.toLowerCase()}`}</LiquidButton>
+                <LiquidButton variant={p.b} className="mt-auto" onClick={() => (isSignedIn ? enter() : router.push(`/sign-in?as=${p.t === 'Administrator' ? 'admin' : p.t.toLowerCase()}`))}>{isSignedIn ? 'Open my panel' : `Sign in as ${p.t.toLowerCase()}`}</LiquidButton>
               </motion.article>
             ))}
           </div>
@@ -88,7 +90,7 @@ export default function Landing() {
             </div>
             <p className="mt-8 text-xs text-beige">Guardian Pulse is not a diagnostic device. In a medical emergency call your local emergency number (112 in India).</p>
           </motion.div>
-          <p className="py-6 text-center text-xs text-muted">© {new Date().getFullYear()} Guardian Pulse</p>
+          <p className="py-6 text-center text-xs text-muted">© {new Date().getFullYear()} Guardian Pulse · Heart model: <a className="underline underline-offset-2" href="https://github.com/hubmapconsortium/ccf-releases" target="_blank" rel="noreferrer">HuBMAP</a>, CC BY 4.0 (vessels added)</p>
         </footer>
       </div>
 

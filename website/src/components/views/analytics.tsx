@@ -3,6 +3,7 @@
 // Every number and bar here is computed from stored records.
 import { Clock, Siren, Users, Wifi } from 'lucide-react'
 import { useState } from 'react'
+import ActivityFeed from '@/components/activity'
 import { ALERT } from '@/components/alert-meta'
 import { Bars, Meters } from '@/components/ui/charts'
 import { Loading } from '@/components/ui/ecg-loader'
@@ -14,7 +15,7 @@ import { bpmBuckets, countByDay, responseByDay } from '@/lib/vitals'
 export default function Analytics() {
   const { data: patients, error } = usePatients()
   const { data: alerts, error: alertError } = useAlerts()
-  const [days, setDays] = useState<'7' | '14' | '30'>('14')
+  const [days, setDays] = useState<'7' | '30' | '90' | '365'>('30')
   const now = useNow(10_000)
   if (error || alertError) return <Problem message={(error ?? alertError)!} />
   if (!patients || !alerts) return <Loading />
@@ -41,9 +42,8 @@ export default function Analytics() {
   const bands = bpmBuckets(live.map((f) => f.vitals!.bpm ?? 0))
 
   return (<>
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div><h1 className="text-3xl font-bold">Analytics</h1><p className="text-sm text-muted">Platform activity and response</p></div>
-      <Segment label="Period" value={days} onChange={setDays} options={[{ id: '7', label: '7 days' }, { id: '14', label: '14 days' }, { id: '30', label: '30 days' }]} />
+    <div className="flex justify-end">
+      <Segment label="Period" value={days} onChange={setDays} options={[{ id: '7', label: '7 days' }, { id: '30', label: '30 days' }, { id: '90', label: '90 days' }, { id: '365', label: '1 year' }]} />
     </div>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Kpi icon={Users} tone="beige" label="Total patients" value={patients.length} foot={`+${patients.length - before} in this period`} />
@@ -68,6 +68,7 @@ export default function Analytics() {
         <Bars data={bands} unit="patients" label="Heart rate distribution" tone={(_, i) => (['red', 'beige', 'green', 'green', 'beige', 'red'] as const)[i]} /></Card>
       <Card delay={0.05}><Head title="Alert types" sub="In this period" />{types.length ? <Meters rows={types} /> : <p className="text-sm text-muted">No alerts in this period.</p>}</Card>
     </div>
+    <ActivityFeed limit={12} />
     <Card><Head title="Busiest hours" sub="When alerts are raised" /><Bars data={hours} unit="alerts" label="Alerts by hour of day" tone={() => 'beige'} /></Card>
   </>)
 }

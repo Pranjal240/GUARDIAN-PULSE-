@@ -3,12 +3,13 @@ import { auth, currentUser } from '@clerk/nextjs/server'
 import { createClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
 import { SUPER_ADMIN_EMAIL, canOpen, decideAccess, homeFor, type Area, type Role, type StaffRole } from './roles'
+import { ensureTelemetryLoop, ensureUserProvisionedCached, provisionUserTelemetry } from './telemetry'
 
 export const dbReady = Boolean(
   process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY && process.env.SUPABASE_SECRET_KEY,
 )
 
-function adminDb() {
+export function adminDb() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const secret = process.env.SUPABASE_SECRET_KEY
   if (!url || !secret) throw new Error('DATABASE_NOT_CONNECTED')
@@ -66,6 +67,8 @@ export async function syncAccount(wanted: 'patient' | StaffRole): Promise<Role> 
       target_user_id: user.id, target_user_name: name, details: `${email ?? name} requested ${decision.request} access`,
     }))
   }
+  await provisionUserTelemetry(db, user.id, decision.role)
+  ensureTelemetryLoop()
   return decision.role
 }
 
@@ -74,7 +77,10 @@ export async function requireArea(area: Area) {
   const { userId } = await auth()
   if (!userId) redirect('/sign-in')
   if (!dbReady) redirect('/start')
-  const me = must(await adminDb().from('profiles').select('role').eq('id', userId).maybeSingle())
+  const db = adminDb()
+  const me = must(await db.from('profiles').select('role').eq('id', userId).maybeSingle())
   if (!me) redirect('/start')
   if (!canOpen(me.role as Role, area)) redirect(homeFor(me.role as Role))
+  ensureTelemetryLoop()
+  await ensureUserProvisionedCached(db, userId, me.role as Role)
 }

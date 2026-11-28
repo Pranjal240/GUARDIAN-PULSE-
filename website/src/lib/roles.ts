@@ -26,7 +26,7 @@ export const homeFor = (role: Role) =>
   ({ admin: '/dashboard', doctor: '/doctor', pending: '/pending-admin', patient: '/patient' })[role]
 
 export const canOpen = (role: Role, area: Area) =>
-  area === 'patient' || role === 'admin' || (area === 'doctor' && role === 'doctor')
+  role === 'admin' || (area === 'doctor' ? role === 'doctor' : area === 'patient' && (role === 'patient' || role === 'pending'))
 
 export const AREAS = ['admin', 'doctor', 'patient'] as const satisfies readonly Area[]
 export const AREA_HOME: Record<Area, string> = { admin: '/dashboard', doctor: '/doctor', patient: '/patient' }
@@ -34,5 +34,18 @@ export const AREA_HOME: Record<Area, string> = { admin: '/dashboard', doctor: '/
 /** The panels an account may switch between. */
 export const areasFor = (role: Role): Area[] => AREAS.filter((a) => canOpen(role, a))
 
-/** Where a sign-in lands: the panel that was picked when the account may open it, otherwise its own. */
-export const destination = (role: Role, picked?: Area) => (picked && canOpen(role, picked) ? AREA_HOME[picked] : homeFor(role))
+/** The panel a path on this site belongs to; nothing for other addresses, including other sites. */
+export const areaOfPath = (path?: string | null): Area | undefined => {
+  const first = path?.match(/^\/(dashboard|doctor|patient)(\/[a-z0-9-]+)*\/?$/i)?.[1]
+  return first === 'dashboard' ? 'admin' : (first as Area | undefined)
+}
+
+/**
+ * Where a sign-in lands: the page that was asked for, else the panel that was picked, whenever the
+ * account may open it, otherwise its own panel.
+ */
+export const destination = (role: Role, picked?: Area, to?: string) => {
+  const wanted = areaOfPath(to)
+  if (to && wanted && canOpen(role, wanted)) return to
+  return picked && canOpen(role, picked) ? AREA_HOME[picked] : homeFor(role)
+}

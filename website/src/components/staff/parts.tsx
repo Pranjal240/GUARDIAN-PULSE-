@@ -6,6 +6,7 @@ import { ALERT } from '@/components/alert-meta'
 import { Avatar, Badge, Switch, TONE_TEXT } from '@/components/ui/glass'
 import LiquidButton from '@/components/ui/liquid-button'
 import { cn } from '@/lib/cn'
+import { isActiveNow, type Order } from '@/lib/order'
 import { actions, type Alert, type Patient } from '@/lib/data'
 import { useStaff } from './shell'
 
@@ -21,7 +22,7 @@ export function ago(iso: string | null | undefined, now = Date.now()) {
 
 export function MonitorSwitch({ patient }: { patient: Patient }) {
   const { me } = useStaff()
-  if (me.role !== 'admin') return null
+  if (me.role !== 'admin' && me.role !== 'doctor') return null
   return <Switch on={patient.monitor_enabled} label={`Monitoring for ${patient.name}: ${patient.monitor_enabled ? 'on' : 'off'}`}
     onChange={(on) => actions.setMonitor(patient.id, on, patient.name)} />
 }
@@ -39,7 +40,7 @@ export function AlertRow({ alert, index = 0 }: { alert: Alert; index?: number })
         <b className="block truncate text-sm">{name}</b>
         <span className="text-xs text-muted"><span className={cn('font-semibold', TONE_TEXT[meta.tone])}>{meta.label}</span> · {ago(alert.created_at)}</span>
       </span>
-      <span className="ml-auto flex items-center gap-1.5">
+      <span className="ml-auto flex items-center gap-1.5 max-sm:w-full max-sm:justify-end max-sm:[&>button:first-child]:flex-1">
         {open
           ? <LiquidButton size="sm" variant="accent" onClick={() => actions.resolveAlert(alert.id)}><Check className="size-3.5" />Mark safe</LiquidButton>
           : <Badge tone="green">Resolved {ago(alert.resolved_at)}</Badge>}
@@ -54,13 +55,27 @@ export function AlertRow({ alert, index = 0 }: { alert: Alert; index?: number })
 
 export function PersonLine({ name, sub, url, children }: { name: string; sub?: string | null; url?: string | null; children?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
       <Avatar name={name} url={url} />
-      <span className="min-w-0 flex-1"><b className="block truncate text-sm">{name}</b>{sub && <span className="block truncate text-xs text-muted">{sub}</span>}</span>
+      <span className="min-w-0 flex-[1_1_8rem]"><b className="block truncate text-sm">{name}</b>{sub && <span className="line-clamp-2 text-xs text-muted [overflow-wrap:anywhere]">{sub}</span>}</span>
       {children}
     </div>
   )
 }
+
+/** How a list of people is ordered. */
+export function SortSelect({ value, onChange }: { value: Order; onChange: (v: Order) => void }) {
+  return (
+    <select aria-label="Sort the list" className="field !w-auto shrink-0 cursor-pointer font-semibold" value={value} onChange={(e) => onChange(e.target.value as Order)}>
+      <option value="active">Active first</option>
+      <option value="name">Name A to Z</option>
+    </select>
+  )
+}
+
+/** "Active now", or when the person was last seen. */
+export const Seen = ({ at, name, now }: { at: string | null; name: string; now: number }) =>
+  isActiveNow({ name, last_active: at }, now) ? <b className="font-semibold text-green">Active now</b> : <>seen {ago(at, now)}</>
 
 /** Looks like a search box, opens the database search. */
 export function SearchField({ placeholder, onOpen, className }: { placeholder: string; onOpen: () => void; className?: string }) {
