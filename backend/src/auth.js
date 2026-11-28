@@ -83,7 +83,7 @@ export async function verifyClerkJWT(token, options = {}) {
   if (!token) throw new Error('No authorization token provided');
 
   const {
-    jwksUrl = process.env.CLERK_JWKS_URL,
+    jwksUrl = process.env.CLERK_JWKS_URL || 'https://allowing-cub-75.clerk.accounts.dev/.well-known/jwks.json',
     expectedIssuer = process.env.CLERK_ISSUER,
     expectedAzp = process.env.CLERK_AUTHORIZED_PARTY,
     fetchFn = fetch,
