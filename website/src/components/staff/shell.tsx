@@ -4,6 +4,7 @@
 // sliding rail and a status card, search header, quick-access dock, database search (Ctrl K) and the
 // patient record drawer.
 import { UserButton } from '@clerk/nextjs'
+import dynamic from 'next/dynamic'
 import Image from 'next/image'
 import { usePathname, useRouter } from 'next/navigation'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
@@ -24,7 +25,7 @@ import MobileNav from '@/components/mobile-nav'
 import { cn } from '@/lib/cn'
 import { actions, supabase, useAlerts, useMe, usePatients, useRequests, type Patient } from '@/lib/data'
 import { canOpen, homeFor } from '@/lib/roles'
-import PatientDrawer, { type DrawerTab } from './patient-drawer'
+import type { DrawerTab } from './patient-drawer'
 import PanelSwitch from '@/components/panel-switch'
 import ProfilePhoto from '@/components/profile-photo'
 import SetupScreen from '@/components/setup-help'
@@ -37,6 +38,10 @@ interface Staff {
   /** open the database search; with `pick`, choosing a person calls it instead of opening the record */
   openSearch: (pick?: (id: string) => void) => void
 }
+// the patient record is loaded apart from the panel, then kept ready
+const loadDrawer = () => import('./patient-drawer')
+const PatientDrawer = dynamic(loadDrawer)
+
 const StaffContext = createContext<Staff | null>(null)
 export const useStaff = () => useContext(StaffContext)!
 
@@ -162,6 +167,9 @@ function Frame({ area, me, children }: { area: Area; me: Patient; children: Reac
 
   useNewAlertNotice(alerts, openPatient)
 
+  // the other pages and the patient record are fetched in the background, so opening them is immediate
+  useEffect(() => { NAV[area].forEach((n) => router.prefetch(base + n.path)); loadDrawer() }, [area, base, router])
+
   useEffect(() => {
     const wake = () => { if (!document.hidden) fetch('/api/telemetry/tick', { method: 'POST' }).catch(() => null) }
     wake()
@@ -213,7 +221,7 @@ function Frame({ area, me, children }: { area: Area; me: Patient; children: Reac
           </Sidebar>
 
           <div className="min-w-0 flex-1">
-            <header className="sticky top-3 z-20 flex items-center gap-2 rounded-[28px] border border-black/5 bg-card px-2.5 py-2.5 shadow-[0_18px_40px_-26px_rgba(60,40,15,0.5)] sm:gap-3 sm:px-4 max-lg:top-0 max-lg:-mx-3 max-lg:-mt-3 max-lg:rounded-t-none lg:top-4">
+            <header className="sticky top-3 z-20 flex items-center gap-2 rounded-[28px] border border-white/60 bg-card/80 px-2.5 py-2.5 backdrop-blur-xl backdrop-saturate-150 shadow-[0_18px_40px_-26px_rgba(60,40,15,0.5)] sm:gap-3 sm:px-4 max-lg:top-0 max-lg:-mx-3 max-lg:-mt-3 max-lg:rounded-t-none lg:top-4">
               <button type="button" onClick={() => router.push(base)} aria-label="Overview" className="shrink-0 cursor-pointer rounded-full lg:hidden">
                 <Image src="/logo/mark.png" alt="" width={44} height={44} className="rounded-full" />
               </button>
@@ -233,12 +241,11 @@ function Frame({ area, me, children }: { area: Area; me: Patient; children: Reac
             </header>
             <PanelSwitch role={me.role} current={area} className="mt-2 !bg-card shadow-sm lg:hidden" />
 
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.main key={pathname} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }} className="space-y-4 pt-5">
+            {/* the new page starts at once; it does not wait for the old one to leave */}
+              <motion.main key={pathname} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: EASE }} className="space-y-4 pt-5">
                 {here && <PageHead title={here.label} sub={ABOUT[here.href.slice(base.length)]} />}
                 {children}
               </motion.main>
-            </AnimatePresence>
           </div>
         </div>
 

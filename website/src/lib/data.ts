@@ -2,6 +2,7 @@
 
 // Browser data layer: one Supabase client signed in with the Clerk session, live queries, actions.
 import { useAuth } from '@clerk/nextjs'
+import { atMostEvery, fingerprint, shared } from './pace'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
@@ -100,19 +101,31 @@ export function useLive<T>(key: string | null, load: (db: SupabaseClient) => Pro
   useEffect(() => {
     if (!ready) return
     let alive = true
-    let queued: ReturnType<typeof setTimeout> | undefined
+    let started = 0, applied = 0
+    let shown: string | undefined
     const run = async () => {
-      queued = undefined
+      const mine = ++started
       try {
-        const data = await load(supabase())
+        const data = await shared(cacheKey, () => load(supabase()))
+        // an older answer arriving late never replaces a newer one
+        if (!alive || mine < applied) return
+        applied = mine
         cache.set(cacheKey, data)
-        if (alive) setState({ key: cacheKey, data })
+        const print = fingerprint(data)
+        // nothing changed: leave the screen as it is
+        if (print === shown) return
+        shown = print
+        setState({ key: cacheKey, data })
       } catch (e) {
-        if (alive) setState((s) => ({ key: cacheKey, data: s.key === cacheKey ? s.data : undefined, error: (e as Error).message }))
+        if (!alive || mine < applied) return
+        applied = mine
+        shown = undefined
+        setState((s) => ({ key: cacheKey, data: s.key === cacheKey ? s.data : undefined, error: (e as Error).message }))
       }
     }
-    // coalesce bursts of changes into one reload
-    const soon = () => { queued ??= setTimeout(run, 250) }
+    // a stream of readings redraws the screen about once a second, and not at all while hidden
+    const paced = atMostEvery(1000, run)
+    const soon = () => { if (!document.hidden) paced.ask() }
     run()
     const channel = supabase().channel(`${cacheKey}:${Math.random().toString(36).slice(2)}`)
     for (const w of watch) {
@@ -125,7 +138,7 @@ export function useLive<T>(key: string | null, load: (db: SupabaseClient) => Pro
     document.addEventListener('visibilitychange', soon)
     return () => {
       alive = false
-      clearTimeout(queued)
+      paced.stop()
       clearInterval(poll)
       document.removeEventListener('visibilitychange', soon)
       supabase().removeChannel(channel)

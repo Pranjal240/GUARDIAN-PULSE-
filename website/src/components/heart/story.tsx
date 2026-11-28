@@ -237,7 +237,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 
       <div className="pointer-events-none relative z-10 -mt-[100svh]">
         {/* welcome */}
-        <Chapter id="welcome" width="max-w-[660px]" className="!pt-[40svh] pb-[5svh] lg:items-center lg:!pt-24 lg:pb-0">
+        <Chapter id="welcome" width="max-w-[660px]" className="!pt-[40svh] pb-[5svh] landscape:max-lg:!pt-20 lg:items-center lg:!pt-24 lg:pb-0">
           <div className="text-card">
             <p className="text-xs font-bold tracking-[0.28em] text-mint uppercase">Heart monitoring for patients and care teams</p>
             <h1 className="mt-3 text-[clamp(2.4rem,min(4.9vw,8.6svh),4.6rem)] leading-[1] font-extrabold">Your heart is talking. <span className="text-beige">Guardian Pulse listens.</span></h1>
@@ -252,7 +252,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 
         {/* it listens */}
         <Chapter id="listen" side="right">
-          <Board tone="ink-card" kicker="It listens" title="Every beat is a signal">
+          <Board tone="frost-ink" kicker="It listens" title="Every beat is a signal">
             <p>A resting adult heart usually beats 60 to 100 times a minute. Guardian Pulse draws it live and keeps the history.</p>
             <EcgTrace state="live" bpm={68} dark className="!h-20" />
             <div>
@@ -266,13 +266,13 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
                 </AnimatePresence>
               </div>
             </div>
-            <p className="border-t border-beige/20 pt-3 text-[13px] text-beige/80">Also watched: {ALSO.join(' · ')}</p>
+            <p className="border-t border-beige/25 pt-3 text-[13px] text-beige">Also watched: {ALSO.join(' · ')}</p>
           </Board>
         </Chapter>
 
         {/* it warns */}
         <Chapter id="try">
-          <Board tone="beige-card" kicker="It warns" title="Change the heart rate">
+          <Board tone="frost-beige" kicker="It warns" title="Change the heart rate">
             <p>Slide it and watch the heart, the trace and the status your care team sees.</p>
             <div className="flex items-end justify-between gap-3">
               <p className="font-display text-6xl leading-none font-extrabold tabular-nums">{rate}<span className="ml-1.5 font-sans text-base font-semibold text-muted">bpm</span></p>
@@ -295,7 +295,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 
         {/* heart attack */}
         <Chapter id="attack" side="right">
-          <Board tone="bg-card text-ink" kicker="Know the danger" title="How a heart attack happens">
+          <Board tone="frost-cream" kicker="Know the danger" title="How a heart attack happens">
             <div role="group" aria-label="Stage" className="grid grid-cols-3 gap-1 rounded-full bg-sand/45 p-1">
               {STAGES.map((s, i) => (
                 <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}
@@ -316,7 +316,7 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 
         {/* it brings help */}
         <Chapter id="sos">
-          <Board tone="red-card" kicker="It brings help" title="One tap, help on the way">
+          <Board tone="frost-red" kicker="It brings help" title="One tap, help on the way">
             <SosSteps />
           </Board>
         </Chapter>
@@ -344,19 +344,19 @@ export default function HeartStory({ signedIn, onEnter, goTo }: { signedIn: bool
 function Chapter({ id, side = 'left', width = 'max-w-[500px]', className, children }: { id: string; side?: 'left' | 'right' | 'center'; width?: string; className?: string; children: ReactNode }) {
   return (
     <div id={id} data-chapter className={cn('flex min-h-[100svh] items-end px-4 pt-[46svh] pb-6 sm:px-8 lg:items-center lg:px-[6vw] lg:pt-24 lg:pb-10',
-      side === 'right' ? 'justify-center lg:justify-end lg:pr-[7vw]' : side === 'center' ? 'justify-center' : 'justify-center lg:justify-start', className)}>
-      <div className={cn('w-full', width)}>{children}</div>
+      side === 'right' ? 'justify-center landscape:max-lg:items-center landscape:max-lg:justify-end landscape:max-lg:pt-20 lg:justify-end lg:pr-[7vw]' : side === 'center' ? 'justify-center' : 'justify-center landscape:max-lg:items-center landscape:max-lg:justify-start landscape:max-lg:pt-20 lg:justify-start', className)}>
+      <div className={cn('w-full', width, side !== 'center' && 'landscape:max-lg:max-w-[min(460px,52vw)]')}>{children}</div>
     </div>
   )
 }
 
 /** A board that slides in as it arrives and out as it leaves. */
 function Board({ tone, kicker, title, children }: { tone: string; kicker: string; title: string; children: ReactNode }) {
-  const accent = tone === 'ink-card' ? 'text-mint' : tone === 'red-card' ? 'text-beige' : tone === 'beige-card' ? 'text-green' : 'text-red'
+  const accent = tone === 'frost-ink' ? 'text-mint' : tone === 'frost-red' ? 'text-card' : tone === 'frost-beige' ? 'text-[#0d4529]' : 'text-blood'
   return (
     <motion.article initial={{ opacity: 0, y: 70, scale: 0.96 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ amount: 0.15 }}
       transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-      className={cn('pointer-events-auto space-y-3.5 rounded-[28px] p-5 text-sm leading-relaxed shadow-[0_40px_80px_-30px_rgba(0,0,0,0.65)] sm:p-7', tone)}>
+      className={cn('frost pointer-events-auto space-y-3.5 rounded-[28px] p-5 text-sm leading-relaxed sm:p-7', tone)}>
       <header>
         <p className={cn('text-xs font-bold tracking-[0.28em] uppercase', accent)}>{kicker}</p>
         <h2 className="mt-1.5 text-[clamp(1.7rem,2.9vw,2.5rem)] leading-[1.04] font-extrabold">{title}</h2>
@@ -390,7 +390,7 @@ function SosSteps() {
       {SOS.map((s, i) => {
         const lit = step < 0 || i <= step
         return (
-          <li key={s.t} className={cn('flex items-center gap-3 rounded-2xl p-2.5 transition-all duration-500', lit ? 'bg-card text-ink' : 'bg-card/10 opacity-60', step === i && 'scale-[1.03] shadow-xl')}>
+          <li key={s.t} className={cn('flex items-center gap-3 rounded-2xl p-2.5 transition-all duration-500', lit ? 'bg-card/90 text-ink' : 'bg-card/10 opacity-60', step === i && 'scale-[1.03] shadow-xl')}>
             <span className={cn('grid size-10 shrink-0 place-items-center rounded-xl', lit ? 'red-card' : 'border border-card/40')}><s.icon className="size-5" /></span>
             <span><b className="block text-[14.5px]">{s.t}</b><span className="text-[13px] opacity-75">{s.d}</span></span>
           </li>

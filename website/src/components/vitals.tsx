@@ -71,7 +71,7 @@ export function VitalGrid({ vitals, state, className }: { vitals: Vitals | null;
             className="glass flex cursor-pointer flex-col p-4 text-left">
             <span className="flex items-center justify-between gap-2"><d.icon className={cn('size-5', TONE_TEXT[tone])} />
               <span className={cn('text-[10.5px] font-bold tracking-wider uppercase', TONE_TEXT[tone])}>{word}</span></span>
-            <span className={cn('mt-3 flex flex-wrap items-baseline font-mono font-bold', n == null ? 'text-lg text-muted' : 'text-2xl sm:text-3xl')}>{text}<small className="ml-1 text-xs font-medium text-muted">{d.unit}</small></span>
+            <span className={cn('mt-3 flex flex-wrap items-baseline font-mono font-bold', n == null ? 'text-lg text-muted' : 'text-2xl sm:text-3xl')}><span key={text} className="gp-tick">{text}</span><small className="ml-1 text-xs font-medium text-muted">{d.unit}</small></span>
             <span className="mt-1 text-xs text-muted">{d.label}</span>
             {expanded && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 border-t border-black/10 pt-2 text-xs leading-relaxed text-muted">{d.about}</motion.span>}
           </motion.button>

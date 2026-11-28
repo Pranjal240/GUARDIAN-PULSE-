@@ -21,7 +21,7 @@ function Sweep({ bpm, color, st }: { bpm: number; color: string; st: number }) {
     const g = el.getContext('2d')!
     const clock = rhythm()
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    let w = 0, h = 0, x = 0, y: number | null = null, frame = 0, last = 0, seen = true
+    let w = 0, h = 0, x = 0, y: number | null = null, frame = 0, last = 0
 
     const sample = (dt: number) => {
       const { bpm, st } = live.current
@@ -65,13 +65,17 @@ function Sweep({ bpm, color, st }: { bpm: number; color: string; st: number }) {
       frame = requestAnimationFrame(loop)
       const dt = frameSeconds(now, last || now)
       last = now
-      if (seen) draw(dt)
+      draw(dt)
     }
     const size = new ResizeObserver(resize)
     size.observe(el)
-    const view = new IntersectionObserver(([e]) => { seen = e.isIntersecting })
+    // a strip that is off screen does no work at all
+    const view = new IntersectionObserver(([e]) => {
+      cancelAnimationFrame(frame)
+      last = 0
+      if (e.isIntersecting && !still) frame = requestAnimationFrame(loop)
+    })
     view.observe(el)
-    if (!still) frame = requestAnimationFrame(loop)
     return () => { cancelAnimationFrame(frame); size.disconnect(); view.disconnect() }
   }, [])
 

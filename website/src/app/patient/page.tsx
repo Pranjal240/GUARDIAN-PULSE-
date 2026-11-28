@@ -84,7 +84,7 @@ function Panel({ me }: { me: Patient }) {
       <div className="pointer-events-none fixed inset-0 -z-10"><PerspectiveGrid className="h-full" gridSize={34} /><div className="aurora absolute inset-0" /></div>
 
       <header className="sticky top-0 z-30 px-3 pt-3 max-sm:px-0 max-sm:pt-0">
-        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full py-2 pr-3 pl-2 max-sm:!rounded-t-none max-sm:!rounded-b-[28px] max-sm:pl-3">
+        <div className="glass mx-auto flex max-w-7xl items-center gap-3 !rounded-full ![background:rgba(251,245,234,0.8)] backdrop-blur-xl backdrop-saturate-150 py-2 pr-3 pl-2 max-sm:!rounded-t-none max-sm:!rounded-b-[28px] max-sm:pl-3">
           <span className="grid size-10 place-items-center overflow-hidden rounded-full bg-[#f4eee2]"><Image src="/logo/mark.png" alt="Guardian Pulse" width={38} height={38} /></span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-display font-extrabold">Guardian <span className="text-green">Pulse</span></p>

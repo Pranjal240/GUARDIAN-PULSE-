@@ -48,9 +48,9 @@ export default function Patients() {
         {shown.map((p, i) => {
           const { state, vitals } = readFeed(p, now)
           return (
-            <motion.li key={p.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.025 }}
+            <motion.li key={p.id} layout={shown.length <= 12} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.025 }}
               onClick={() => openPatient(p.id)}
-              className={cn('glass flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-3 p-3.5 sm:gap-x-5 transition-colors hover:!border-green/50', p.needs_support && '!border-l-4 !border-l-red')}>
+              className={cn('cv-row pressable glass flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-3 p-3.5 sm:gap-x-5 transition-colors hover:!border-green/50', p.needs_support && '!border-l-4 !border-l-red')}>
               <div className="flex min-w-[220px] flex-1 items-center gap-3">
                 <Avatar name={p.name} url={p.avatar_url} size={44} />
                 <span className="min-w-0"><span className="flex items-center gap-2"><b className="truncate">{p.name}</b>{p.needs_support && <Badge tone="red" live>Help</Badge>}</span>
@@ -61,7 +61,7 @@ export default function Patients() {
                   <div key={k} className="w-14"><dt className="text-[10px] text-muted uppercase">{k}</dt><dd className="font-mono text-sm font-bold">{v ?? 'Off'}{v != null && u}</dd></div>
                 ))}
               </dl>
-              <span className={cn('font-mono text-2xl font-bold sm:w-20 sm:text-right', TONE_TEXT[bpmTone(vitals?.bpm, p)])}>{vitals?.bpm ?? 'Off'}<small className="ml-1 text-[10px] font-medium text-muted">bpm</small></span>
+              <span className={cn('font-mono text-2xl font-bold sm:w-20 sm:text-right', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><span key={vitals?.bpm ?? 'off'} className="gp-tick">{vitals?.bpm ?? 'Off'}</span><small className="ml-1 text-[10px] font-medium text-muted">bpm</small></span>
               <span className="sm:w-28"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge></span>
               <span className="ml-auto flex items-center gap-2">
                 <MonitorSwitch patient={p} />

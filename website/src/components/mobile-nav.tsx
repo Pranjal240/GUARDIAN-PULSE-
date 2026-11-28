@@ -19,16 +19,16 @@ export default function MobileNav({ tabs, more, className }: { tabs: DockItem[];
     onClick: () => sheet.current?.showModal(),
   }]
   return (<>
-    <nav aria-label="Quick navigation" className={cn('fixed inset-x-0 bottom-0 z-40 rounded-t-[22px] border-t border-beige/25 bg-night/[0.97] px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-2xl', className)}>
+    <nav aria-label="Quick navigation" className={cn('fixed inset-x-0 bottom-0 z-40 rounded-t-[22px] border-t border-beige/25 bg-night/85 backdrop-blur-xl backdrop-saturate-150 px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-2xl', className)}>
       <ul className="mx-auto grid max-w-lg auto-cols-fr grid-flow-col">
         {all.map((item) => (
           <li key={item.title}>
             <button type="button" onClick={item.onClick} aria-current={item.active ? 'page' : undefined} aria-label={item.badge ? `${item.title}, ${item.badge} waiting` : item.title}
               className="flex min-h-14 w-full cursor-pointer flex-col items-center justify-center gap-1 transition-transform active:scale-95">
-              <span className={cn('relative grid h-8 w-14 place-items-center rounded-full transition-colors', item.danger ? 'bg-red text-white shadow-[0_0_18px_rgba(191,46,40,0.65)]' : item.active ? 'bg-beige text-night' : 'text-beige/80')}>
+              <span className={cn('relative grid h-8 w-14 place-items-center rounded-full transition-colors', item.danger ? 'bg-red text-white shadow-[0_0_18px_rgba(191,46,40,0.65)]' : item.active ? 'bg-beige text-night' : 'text-beige/90')}>
                 <item.icon className="size-5" /><Count n={item.badge} />
               </span>
-              <span className={cn('text-[11px] leading-none font-semibold', item.active || item.danger ? 'text-card' : 'text-beige/75')}>{item.title}</span>
+              <span className={cn('text-[11px] leading-none font-semibold', item.active || item.danger ? 'text-card' : 'text-beige/90')}>{item.title}</span>
             </button>
           </li>
         ))}
