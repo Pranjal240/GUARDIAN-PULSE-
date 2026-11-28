@@ -236,17 +236,18 @@ export function LiveSweepECG({ className }: { className?: string }) {
       const currentZoom = zoomRef.current
 
       // Clear Canvas Background
-      ctx.fillStyle = '#0a0d0b'
+      ctx.fillStyle = '#080c09'
       ctx.fillRect(0, 0, width, height)
 
-      // ── Draw Medical ECG Paper Grid (Pink / Coral) ──
+      // ── Draw Medical ECG Paper Grid (Crisp Pink / Coral) ──
       // Minor grid = 0.04s (20 samples out of 2000 = 1% width)
       // Major grid = 0.20s (100 samples out of 2000 = 5% width)
       const minorStepX = width / 100
       const majorStepX = width / 20
 
-      ctx.lineWidth = 0.5
-      ctx.strokeStyle = 'rgba(235, 87, 87, 0.08)' // Subtle pink minor grid
+      // Minor Grid Lines (0.04s)
+      ctx.lineWidth = 0.6
+      ctx.strokeStyle = 'rgba(235, 87, 87, 0.16)'
       ctx.beginPath()
       for (let x = 0; x <= width; x += minorStepX) {
         ctx.moveTo(x, 0)
@@ -258,9 +259,9 @@ export function LiveSweepECG({ className }: { className?: string }) {
       }
       ctx.stroke()
 
-      // Major Grid Lines
-      ctx.lineWidth = 1.0
-      ctx.strokeStyle = 'rgba(235, 87, 87, 0.22)' // Bolder pink major grid
+      // Major Grid Lines (0.20s)
+      ctx.lineWidth = 1.2
+      ctx.strokeStyle = 'rgba(235, 87, 87, 0.36)'
       ctx.beginPath()
       for (let x = 0; x <= width; x += majorStepX) {
         ctx.moveTo(x, 0)
@@ -273,17 +274,20 @@ export function LiveSweepECG({ className }: { className?: string }) {
       ctx.stroke()
 
       // Center baseline
-      ctx.strokeStyle = 'rgba(235, 87, 87, 0.35)'
+      ctx.lineWidth = 1.0
+      ctx.strokeStyle = 'rgba(235, 87, 87, 0.55)'
       ctx.beginPath()
       ctx.moveTo(0, height / 2)
       ctx.lineTo(width, height / 2)
       ctx.stroke()
 
       // ── Draw 4-Second Sweeping ECG Trace ──
-      ctx.lineWidth = 2.0
+      ctx.lineWidth = 2.4
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
       ctx.strokeStyle = '#5fd697' // Medical emerald green
+      ctx.shadowColor = '#5fd697'
+      ctx.shadowBlur = 6
 
       ctx.beginPath()
       let isDrawing = false
@@ -309,6 +313,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
         }
       }
       ctx.stroke()
+      ctx.shadowBlur = 0 // Reset glow
 
       // ── Draw Red Circular Markers Over Accepted R-Peaks ──
       for (let i = 0; i < BUFFER_SIZE; i++) {
@@ -321,20 +326,26 @@ export function LiveSweepECG({ className }: { className?: string }) {
           const y = (height / 2) - (sampleVal * (height * 0.42))
 
           ctx.fillStyle = '#ff4d4d'
+          ctx.shadowColor = '#ff4d4d'
+          ctx.shadowBlur = 8
           ctx.beginPath()
-          ctx.arc(x, y, 4, 0, 2 * Math.PI)
+          ctx.arc(x, y, 4.5, 0, 2 * Math.PI)
           ctx.fill()
+          ctx.shadowBlur = 0
         }
       }
 
-      // ── Draw Vertical Write-Head Marker Line ──
+      // ── Draw Glowing Vertical Write-Head Marker Line ──
       const headX = (currentHead / BUFFER_SIZE) * width
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)'
-      ctx.lineWidth = 1.5
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+      ctx.lineWidth = 2.0
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.9)'
+      ctx.shadowBlur = 5
       ctx.beginPath()
       ctx.moveTo(headX, 0)
       ctx.lineTo(headX, height)
       ctx.stroke()
+      ctx.shadowBlur = 0
 
       animationId = requestAnimationFrame(render)
     }
@@ -344,7 +355,7 @@ export function LiveSweepECG({ className }: { className?: string }) {
     return () => {
       cancelAnimationFrame(animationId)
     }
-  }, [])
+  }, [deviceState])
 
   return (
     <div className={`relative overflow-hidden rounded-3xl border border-white/10 bg-[#0d120f]/80 p-5 backdrop-blur-xl shadow-2xl ${className}`}>
