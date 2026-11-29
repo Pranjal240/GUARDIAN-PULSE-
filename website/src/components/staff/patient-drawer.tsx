@@ -2,7 +2,7 @@
 
 // Full record of one patient: live data, alerts, chat, camera, care plan and settings.
 import { motion } from 'framer-motion'
-import { Phone, Trash2, X } from 'lucide-react'
+import { Phone, Play, Square, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Outlook } from '@/components/ai/triage'
 import { CameraViewer } from '@/components/camera'
@@ -96,8 +96,15 @@ function Live({ patient, now }: { patient: Patient; now: number }) {
     <Outlook patient={patient} now={now} />
     <div className="grid gap-4 sm:grid-cols-[260px_minmax(0,1fr)]">
       <div className="well grid place-items-center p-3"><Gauge value={bpm} min={40} max={160} unit="bpm" caption="Heart rate" tone={bpmTone(bpm, patient)} /></div>
-      <div className="flex flex-col justify-center gap-2"><EcgTrace dark monitor state={state} bpm={bpm} vitals={vitals} measured={vitals?.source === 'device' ? patient.id : undefined} className="!h-52" />
-        <p className="text-xs text-muted">Mode: <span className="text-ink capitalize">{patient.mode}</span> · Critical below {patient.bpm_low} or above {patient.bpm_high} bpm</p></div>
+      <div className="flex flex-col justify-center gap-2"><EcgTrace dark monitor state={state} bpm={bpm} vitals={vitals} measured={vitals?.source === 'device' ? patient.id : undefined} standby={!patient.ecg_stream_enabled} standbyLabel="Waiting for clinician trigger" className="!h-52" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted">Mode: <span className="text-ink capitalize">{patient.mode}</span> · Critical below {patient.bpm_low} or above {patient.bpm_high} bpm</p>
+          <LiquidButton size="sm" variant={patient.ecg_stream_enabled ? 'accent' : 'solid'} disabled={vitals?.source === 'device'}
+            onClick={() => actions.setEcgStream(patient.id, !patient.ecg_stream_enabled, patient.name)}>
+            {patient.ecg_stream_enabled ? <><Square className="size-3.5" />Stop ECG stream</> : <><Play className="size-3.5" />Trigger ECG stream</>}
+          </LiquidButton>
+        </div>
+      </div>
     </div>
     <VitalGrid vitals={vitals} state={state} />
     <div className="well p-4">

@@ -146,10 +146,10 @@ function Panel({ me }: { me: Patient }) {
 
         <div id="ecg" className="grid scroll-mt-24 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card>
-            <Head title="Heart rhythm" sub={monitor ? 'Measured by your ECG monitor' : 'Drawn from your current readings. Connect a sensor to measure.'}>
-              <Badge tone={monitor ? 'green' : FEED[state].tone} live={monitor || state === 'live'}>{monitor ? 'ECG monitor' : FEED[state].label}</Badge>
+            <Head title="Heart rhythm" sub={monitor ? 'Measured by your ECG monitor' : me.ecg_stream_enabled ? 'Continuous rhythm telemetry active' : 'Connect a sensor over Bluetooth or Wi-Fi, or wait for your care team to start ECG streaming'}>
+              <Badge tone={monitor || me.ecg_stream_enabled ? 'green' : FEED[state].tone} live={monitor || (me.ecg_stream_enabled && state === 'live')}>{monitor ? 'ECG monitor' : me.ecg_stream_enabled ? 'Live ECG' : state === 'off' ? 'Off' : 'Standby'}</Badge>
             </Head>
-            <LiveSweepECG sync onReading={onReading} fallback={<EcgTrace dark monitor state={state} bpm={bpm} vitals={vitals} measured={vitals?.source === 'device' ? me.id : undefined} className="!h-64" />} />
+            <LiveSweepECG sync onReading={onReading} fallback={<EcgTrace dark monitor state={state} bpm={bpm} vitals={vitals} measured={vitals?.source === 'device' ? me.id : undefined} standby={!me.ecg_stream_enabled} standbyLabel="Waiting for sensor or clinician trigger" className="!h-64" />} />
             <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Heart rate history</h3>
               <Segment label="History range" value={range} onChange={setRange} options={[{ id: '1', label: '1 hour' }, { id: '24', label: '24 hours' }, { id: '168', label: '7 days' }]} />

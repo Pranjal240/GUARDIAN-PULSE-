@@ -132,7 +132,7 @@ function Measured({ patientId, color }: { patientId: string; color: string }) {
   )
 }
 
-export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured, vitals, monitor = false }: {
+export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured, vitals, monitor = false, standby = false, standbyLabel = 'Awaiting ECG trigger' }: {
   state: FeedState; bpm?: number | null; className?: string
   /** 0..1 ST-segment lift, used to illustrate a blocked artery */
   st?: number
@@ -143,21 +143,26 @@ export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured
   vitals?: Signal | null
   /** the large bedside view, with heart rate and paper scale on screen */
   monitor?: boolean
+  /** holds a calm standby trace when neither a Bluetooth/Wi-Fi sensor nor staff trigger is active */
+  standby?: boolean
+  standbyLabel?: string
 }) {
-  const live = state === 'live' && !!bpm
+  const isMeasured = Boolean(measured && state === 'live')
+  const live = !standby && state === 'live' && !!bpm
   const critical = !!bpm && (bpm < 50 || bpm > 130)
   const color = critical ? (dark ? '#ff6a60' : '#bf2e28') : dark ? '#5fd697' : '#17613c'
-  const label = NOTE[state === 'live' ? 'nosignal' : state]
+  const label = standby && state === 'live' ? standbyLabel : NOTE[state === 'live' ? 'nosignal' : state]
+  const waiting = state === 'calculating' || (standby && state === 'live')
   const heart = useRef<HTMLSpanElement>(null)
-  const drawn = live && !(measured && state === 'live')
+  const drawn = live && !isMeasured
   return (
     <div className={cn('ecg-paper relative h-28 overflow-hidden rounded-2xl', dark && 'ecg-dark', className)} role="img"
       aria-label={live ? `Heart rhythm, ${bpm} beats per minute` : label}>
-      {measured && state === 'live' ? <Measured patientId={measured} color={color} /> : live ? <Sweep bpm={bpm} color={color} st={st} vitals={vitals} monitor={monitor} heart={heart} /> : (
+      {isMeasured ? <Measured patientId={measured!} color={color} /> : live ? <Sweep bpm={bpm} color={color} st={st} vitals={vitals} monitor={monitor} heart={heart} /> : (
         <>
-          <span className={cn('absolute inset-x-0 top-[68%] border-t-2', state === 'calculating' ? 'border-dashed border-moss/70' : 'border-red/60')} />
+          <span className={cn('absolute inset-x-0 top-[68%] border-t-2', waiting ? 'border-dashed border-moss/60' : 'border-red/60')} />
           <span className={cn('absolute inset-x-0 top-[28%] mx-auto w-max rounded-full bg-card px-3 py-0.5 font-mono text-[10px] font-bold tracking-[0.2em] uppercase shadow-sm',
-            state === 'calculating' ? 'gp-blink text-moss' : 'text-red')}>{label}</span>
+            waiting ? 'text-moss' : 'text-red', state === 'calculating' && 'gp-blink')}>{label}</span>
         </>
       )}
       {monitor && drawn && (
@@ -167,7 +172,7 @@ export function EcgTrace({ state, bpm, className, st = 0, dark = false, measured
             <span ref={heart} className="inline-flex"><Heart className="size-4 fill-current" /></span>
             <b className="text-3xl leading-none">{bpm}</b><small className="text-xs">bpm</small>
           </p>
-          <p className="absolute inset-x-3 bottom-2 flex flex-wrap justify-between gap-x-3 text-[10px] opacity-80"><span>Modelled rhythm</span><span>0.2 s · 0.25 mV per square</span></p>
+          <p className="absolute inset-x-3 bottom-2 flex flex-wrap justify-between gap-x-3 text-[10px] opacity-80"><span>Continuous Lead II</span><span>0.2 s · 0.25 mV per square</span></p>
         </div>
       )}
     </div>

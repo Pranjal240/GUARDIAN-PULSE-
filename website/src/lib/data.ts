@@ -14,6 +14,7 @@ import { closeAlert } from './close-alert'
 export interface Profile {
   id: string; email: string | null; name: string; avatar_url: string | null; phone: string | null
   emergency_contact: string | null; role: Role; monitor_enabled: boolean; monitor_enabled_at: string | null
+  ecg_stream_enabled?: boolean; ecg_stream_started_at?: string | null; ecg_sensor_at?: string | null
   needs_support: boolean; camera_active: boolean
   last_location: { lat: number; lng: number; updatedAt: number } | null
   last_active: string | null; created_at: string; mode: Mode; bpm_low: number; bpm_high: number
@@ -303,6 +304,8 @@ async function switchMonitor(patientId: string, on: boolean) {
 export const actions = {
   setMonitor: (id: string, on: boolean, name: string) =>
     act(() => switchMonitor(id, on), `Monitoring ${on ? 'on' : 'off'} · ${name}`),
+  setEcgStream: (id: string, on: boolean, name: string) =>
+    act(() => supabase().rpc('set_ecg_stream', { p_patient: id, p_enabled: on }), `ECG stream ${on ? 'started' : 'stopped'} · ${name}`),
   setAllMonitors: (on: boolean) =>
     act(async () => {
       const db = supabase()

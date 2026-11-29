@@ -33,6 +33,8 @@ interface ProfileRow {
   bpm_high: number;
   monitor_enabled: boolean;
   monitor_enabled_at: string | null;
+  ecg_stream_enabled?: boolean;
+  ecg_sensor_at?: string | null;
   needs_support: boolean;
   last_active: string | null;
 }
@@ -165,7 +167,7 @@ export async function provisionUserTelemetry(
       .from("audit_log")
       .select("action, created_at")
       .eq("target_user_id", userId)
-      .in("action", ["monitor_enabled", "monitor_disabled"])
+      .in("action", ["monitor_enabled", "monitor_disabled", "ecg_disconnected"])
       .order("created_at", { ascending: false })
       .limit(1),
     db
@@ -184,9 +186,11 @@ export async function provisionUserTelemetry(
   const lastAudit = priorAudit?.[0] as
     | { action: string; created_at: string }
     | undefined;
-  const adminDisabled = lastAudit?.action === "monitor_disabled";
+  const pausedManually =
+    lastAudit?.action === "monitor_disabled" ||
+    lastAudit?.action === "ecg_disconnected";
   const shouldActivate =
-    !hasRealDevice && !adminDisabled && Boolean(options?.forceEnable);
+    !hasRealDevice && !pausedManually && Boolean(options?.forceEnable);
 
   if (role === "doctor") {
     await provisionDoctorAssignments(db, userId);
@@ -346,34 +350,41 @@ export async function ensureUserProvisionedCached(
 }
 
 /**
- * The ECG monitor has gone. Monitoring that staff switched on (it has a switch-on time)
- * carries on with generated readings; monitoring the monitor itself started ends.
+ * When a connected ECG sensor drops or disconnects after streaming data,
+ * monitoring and telemetry stop across all panels until reconnected or restarted by staff.
  */
 export async function releaseMonitor(
   db: SupabaseClient,
   patientId: string,
-  enabledAt: string | null,
 ) {
-  runtime().states.delete(patientId);
-  if (enabledAt) {
-    await db
-      .from("vitals")
-      .update({ source: "generated" })
-      .eq("patient_id", patientId)
-      .eq("source", "device");
-    return;
-  }
+  const rt = runtime();
+  rt.states.delete(patientId);
+  rt.historyChecked.delete(patientId);
+  const { data: who } = await db
+    .from("profiles")
+    .select("name")
+    .eq("id", patientId)
+    .maybeSingle();
   await Promise.all([
     db
       .from("profiles")
-      .update({ monitor_enabled: false })
-      .eq("id", patientId)
-      .is("monitor_enabled_at", null),
-    db
-      .from("vitals")
-      .delete()
-      .eq("patient_id", patientId)
-      .eq("source", "device"),
+      .update({
+        monitor_enabled: false,
+        monitor_enabled_at: null,
+        ecg_stream_enabled: false,
+        ecg_stream_started_at: null,
+        ecg_sensor_at: null,
+      })
+      .eq("id", patientId),
+    db.from("vitals").delete().eq("patient_id", patientId),
+    db.from("audit_log").insert({
+      action: "ecg_disconnected",
+      performed_by: patientId,
+      performed_by_name: (who as { name?: string } | null)?.name ?? "Patient",
+      target_user_id: patientId,
+      target_user_name: (who as { name?: string } | null)?.name ?? "Patient",
+      details: "ECG sensor disconnected — live monitoring stopped",
+    }),
   ]);
 }
 
@@ -442,7 +453,7 @@ export async function tickTelemetry(db: SupabaseClient) {
         db
           .from("profiles")
           .select(
-            "id, name, email, role, mode, bpm_low, bpm_high, monitor_enabled, monitor_enabled_at, needs_support, last_active",
+            "id, name, email, role, mode, bpm_low, bpm_high, monitor_enabled, monitor_enabled_at, ecg_stream_enabled, ecg_sensor_at, needs_support, last_active",
           )
           .eq("monitor_enabled", true),
         db.from("vitals").select("*"),
@@ -481,7 +492,7 @@ export async function tickTelemetry(db: SupabaseClient) {
       const row = vitalsMap.get(p.id);
       const onMonitor = row?.source === "device";
       if (onMonitor && now - Date.parse(row.updated_at) > ECG_RELEASE_MS) {
-        await releaseMonitor(db, p.id, p.monitor_enabled_at);
+        await releaseMonitor(db, p.id);
         continue;
       }
       if (!isSessionActive(p, now)) {
@@ -600,8 +611,8 @@ export async function tickTelemetry(db: SupabaseClient) {
           updated_at: stamp,
         });
 
-        if (now >= sim.nextHistoryAt) {
-          sim.nextHistoryAt = now + Math.round(22_000 + Math.random() * 16_000);
+        if (p.ecg_stream_enabled && now >= sim.nextHistoryAt) {
+          sim.nextHistoryAt = now + Math.round(4_000 + Math.random() * 3_500);
           readingsBatch.push({
             patient_id: p.id,
             recorded_at: stamp,
@@ -617,7 +628,13 @@ export async function tickTelemetry(db: SupabaseClient) {
       writes.push(
         db
           .from("profiles")
-          .update({ monitor_enabled: false, monitor_enabled_at: null })
+          .update({
+            monitor_enabled: false,
+            monitor_enabled_at: null,
+            ecg_stream_enabled: false,
+            ecg_stream_started_at: null,
+            ecg_sensor_at: null,
+          })
           .in("id", expiredIds),
       );
       writes.push(

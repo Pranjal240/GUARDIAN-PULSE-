@@ -29,17 +29,19 @@ export async function POST(request: Request) {
     if (kit.count) return Response.json({ ok: false, kit: true })
 
     if (post.end) {
-      await releaseMonitor(db, userId, me.monitor_enabled_at)
-      return Response.json({ ok: true })
+      await releaseMonitor(db, userId)
+      return Response.json({ ok: true, monitoring: false })
     }
+    const updated_at = new Date().toISOString()
     if (!me.monitor_enabled) {
       // only a new connection switches monitoring on, so a switch-off by staff holds until the next one
       if (!post.start) return Response.json({ ok: false, monitoring: false })
       // no switch-on time marks monitoring that ends when the monitor disconnects
-      must(await db.from('profiles').update({ monitor_enabled: true, monitor_enabled_at: null }).eq('id', userId))
+      must(await db.from('profiles').update({ monitor_enabled: true, monitor_enabled_at: null, ecg_sensor_at: updated_at }).eq('id', userId))
+    } else {
+      must(await db.from('profiles').update({ ecg_sensor_at: updated_at }).eq('id', userId))
     }
 
-    const updated_at = new Date().toISOString()
     const current = must(await db.from('vitals').select('*').eq('patient_id', userId).maybeSingle())
     if (current?.source === 'device') {
       must(await db.from('vitals').update({ bpm: post.bpm, updated_at }).eq('patient_id', userId))

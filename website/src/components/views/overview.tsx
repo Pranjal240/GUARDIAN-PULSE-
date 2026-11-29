@@ -114,8 +114,16 @@ export default function Overview() {
           <p className="text-[19px] font-semibold">Live monitor</p>
           <p className="truncate text-xs text-beige">{watch?.state === 'live' ? watch.p.name : 'No monitor is live right now'}</p>
           <p className="mt-3 font-display text-[44px] leading-none font-bold"><RollingNumber value={watch?.vitals?.bpm ?? null} fallback="Off" className="!text-current" /><span className="ml-1.5 font-sans text-sm font-semibold text-beige">bpm</span></p>
-          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} vitals={watch?.vitals} measured={watch?.vitals?.source === 'device' ? watch.p.id : undefined} className="mt-3 !h-20" />
-          <LiquidButton variant="beige" size="sm" className="mt-3 w-full" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
+          <EcgTrace dark state={watch?.state ?? 'off'} bpm={watch?.vitals?.bpm} vitals={watch?.vitals} measured={watch?.vitals?.source === 'device' ? watch.p.id : undefined} standby={!watch?.p.ecg_stream_enabled} standbyLabel="Waiting for clinician trigger" className="mt-3 !h-20" />
+          <div className="mt-3 flex gap-2">
+            {watch && watch.vitals?.source !== 'device' && (
+              <LiquidButton variant={watch.p.ecg_stream_enabled ? 'accent' : 'solid'} size="sm" className="flex-1"
+                onClick={() => actions.setEcgStream(watch.p.id, !watch.p.ecg_stream_enabled, watch.p.name)}>
+                {watch.p.ecg_stream_enabled ? 'Stop ECG' : 'Trigger ECG'}
+              </LiquidButton>
+            )}
+            <LiquidButton variant="beige" size="sm" className="flex-1" disabled={!watch} onClick={() => watch && openPatient(watch.p.id)}>Open record</LiquidButton>
+          </div>
         </section>
       </div>
 

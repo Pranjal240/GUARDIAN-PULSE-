@@ -1,7 +1,7 @@
 'use client'
 
 import { motion } from 'framer-motion'
-import { Activity } from 'lucide-react'
+import { Activity, Play, Square } from 'lucide-react'
 import { useState } from 'react'
 import { EcgTrace } from '@/components/ecg-trace'
 import { LiveSweepECG } from '@/components/live-sweep-ecg'
@@ -13,7 +13,7 @@ import LiquidButton from '@/components/ui/liquid-button'
 import { FEED, bpmTone, readFeed, useNow } from '@/components/vitals'
 import { RollingNumber } from '@/components/ui/rolling-number'
 import { cn } from '@/lib/cn'
-import { usePatients } from '@/lib/data'
+import { actions, usePatients } from '@/lib/data'
 import { byOrder, type Order } from '@/lib/order'
 import { bpmStatus, isCurrent } from '@/lib/vitals'
 
@@ -34,17 +34,25 @@ export default function HeartMonitor() {
   // within "active first", the most urgent reading leads its group
   const shown = cards.filter((c) => passes(c, filter)).sort(byOrder<(typeof cards)[number]>(order, now, (c) => c.p, (c) => (c.status ? rank[c.status] : 3)))
 
-  // the large screen follows the first live monitor in the list below
-  const watch = shown.find((c) => c.state === 'live')
+  // the large screen follows the first live monitor in the list below (preferring an active ECG stream or sensor)
+  const watch = shown.find((c) => c.state === 'live' && (c.p.ecg_stream_enabled || c.vitals?.source === 'device')) ?? shown.find((c) => c.state === 'live')
 
   return (<>
     <LiveSweepECG className="glass p-4" fallback={watch && (
       <figure>
         <figcaption className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="min-w-0"><b className="block truncate">{watch.p.name}</b><span className="text-xs text-muted">Open the record for history and notes</span></span>
-          <LiquidButton size="sm" variant="ghost" onClick={() => openPatient(watch.p.id)}>Open record</LiquidButton>
+          <span className="flex items-center gap-2">
+            {watch.vitals?.source !== 'device' && (
+              <LiquidButton size="sm" variant={watch.p.ecg_stream_enabled ? 'accent' : 'solid'}
+                onClick={() => actions.setEcgStream(watch.p.id, !watch.p.ecg_stream_enabled, watch.p.name)}>
+                {watch.p.ecg_stream_enabled ? <><Square className="size-3.5" />Stop ECG</> : <><Play className="size-3.5" />Trigger ECG</>}
+              </LiquidButton>
+            )}
+            <LiquidButton size="sm" variant="ghost" onClick={() => openPatient(watch.p.id)}>Open record</LiquidButton>
+          </span>
         </figcaption>
-        <EcgTrace key={watch.p.id} dark monitor state={watch.state} bpm={watch.vitals?.bpm} vitals={watch.vitals} measured={watch.vitals?.source === 'device' ? watch.p.id : undefined} className="!h-64" />
+        <EcgTrace key={watch.p.id} dark monitor state={watch.state} bpm={watch.vitals?.bpm} vitals={watch.vitals} measured={watch.vitals?.source === 'device' ? watch.p.id : undefined} standby={!watch.p.ecg_stream_enabled} standbyLabel="Waiting for clinician ECG trigger" className="!h-64" />
       </figure>
     )} />
     <div className="flex flex-wrap items-center gap-3">
@@ -68,11 +76,19 @@ export default function HeartMonitor() {
               <button type="button" className="min-w-0 flex-1 cursor-pointer text-left"><b className="block truncate">{p.name}</b><span className="block truncate text-xs text-muted">{p.email ?? 'No email'}</span></button>
               <MonitorSwitch patient={p} />
             </div>
-            <EcgTrace state={state} bpm={vitals?.bpm} vitals={vitals} measured={vitals?.source === 'device' ? p.id : undefined} className="mt-3" />
-            <div className="mt-3 flex items-end justify-between">
+            <EcgTrace state={state} bpm={vitals?.bpm} vitals={vitals} measured={vitals?.source === 'device' ? p.id : undefined} standby={!p.ecg_stream_enabled} standbyLabel="Waiting for clinician trigger" className="mt-3" />
+            <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
               <p className={cn('font-mono text-3xl leading-none font-bold', TONE_TEXT[bpmTone(vitals?.bpm, p)])}><RollingNumber value={vitals?.bpm ?? null} fallback="Off" className="!text-current" /><small className="ml-1 text-xs font-medium text-muted">bpm</small></p>
-              <div className="text-right text-xs text-muted"><Badge tone={FEED[state].tone} live={state === 'live'}>{FEED[state].label}</Badge>
-                <p className="mt-1">HRV {vitals?.hrv != null ? <><RollingNumber value={vitals.hrv} /> ms</> : 'not available'} · <Seen at={p.last_active} name={p.name} now={now} /></p></div>
+              <div className="flex flex-col items-end gap-1.5 text-right text-xs text-muted">
+                <div className="flex items-center gap-1.5">
+                  <LiquidButton size="sm" variant={p.ecg_stream_enabled ? 'accent' : 'ghost'} disabled={vitals?.source === 'device'}
+                    onClick={(e) => { e.stopPropagation(); actions.setEcgStream(p.id, !p.ecg_stream_enabled, p.name) }}>
+                    {p.ecg_stream_enabled ? <><Square className="size-3" />Stop ECG</> : <><Play className="size-3" />Trigger ECG</>}
+                  </LiquidButton>
+                  <Badge tone={FEED[state].tone} live={state === 'live' && (Boolean(p.ecg_stream_enabled) || vitals?.source === 'device')}>{vitals?.source === 'device' ? 'Sensor live' : p.ecg_stream_enabled ? 'ECG live' : FEED[state].label}</Badge>
+                </div>
+                <p>HRV {vitals?.hrv != null ? <><RollingNumber value={vitals.hrv} /> ms</> : 'not available'} · <Seen at={p.last_active} name={p.name} now={now} /></p>
+              </div>
             </div>
           </motion.article>
         ))}

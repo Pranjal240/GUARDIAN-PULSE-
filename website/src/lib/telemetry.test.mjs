@@ -70,15 +70,31 @@ test('an ECG monitor keeps the heart figures; the engine fills in the rest', asy
   assert.ok(valuesFor(db, 'vitals', 'plain').some((v) => v.op === 'upsert' && v.source === 'generated'))
 })
 
-test('a silent monitor is released: off if it started monitoring, generated again if staff had', async () => {
+test('a silent or disconnected ECG monitor auto-stops every data feed until restarted', async () => {
   const { tickTelemetry } = await load()
   const gone = { source: 'device', updated_at: ago(60_000) }
-  const db = fakeDb([patient('auto', { monitor_enabled_at: null }), patient('staff')], [row('auto', gone), row('staff', gone)])
+  const db = fakeDb([patient('auto', { monitor_enabled_at: null }), patient('staff', { ecg_stream_enabled: true })], [row('auto', gone), row('staff', gone)])
   await tickTelemetry(db)
-  assert.ok(valuesFor(db, 'profiles', 'auto').some((v) => v.monitor_enabled === false))
-  assert.ok(db.writes.some((w) => w.table === 'vitals' && w.op === 'delete' && w.who === 'auto'))
-  assert.ok(valuesFor(db, 'vitals', 'staff').some((v) => v.source === 'generated'))
-  assert.equal(valuesFor(db, 'profiles', 'staff').length, 0)
+  for (const id of ['auto', 'staff']) {
+    assert.ok(valuesFor(db, 'profiles', id).some((v) => v.monitor_enabled === false && v.ecg_stream_enabled === false))
+    assert.ok(db.writes.some((w) => w.table === 'vitals' && w.op === 'delete' && w.who === id))
+    assert.ok(valuesFor(db, 'audit_log', id).length === 0 || db.writes.some((w) => w.table === 'audit_log' && w.value?.action === 'ecg_disconnected'))
+  }
+})
+
+test('fluctuating ECG history rows are written only when clinician ECG stream is triggered', async () => {
+  const { tickTelemetry } = await load()
+  const standby = patient('standby', { ecg_stream_enabled: false })
+  const triggered = patient('triggered', { ecg_stream_enabled: true })
+  const db = fakeDb([standby, triggered], [row('standby'), row('triggered')])
+  const real = Date.now
+  await tickTelemetry(db)
+  db.writes.length = 0
+  Date.now = () => real() + 35_000
+  await tickTelemetry(db)
+  Date.now = real
+  assert.equal(valuesFor(db, 'ecg_readings', 'standby').length, 0, 'standby patient gets no automated ECG strip rows')
+  assert.ok(valuesFor(db, 'ecg_readings', 'triggered').length >= 1, 'triggered patient gets fluctuating ECG history rows')
 })
 
 test('the engine never raises, closes or invents an alert or a message', async () => {
